@@ -1663,6 +1663,20 @@ class CommonSheetActionTests(BaseDataTestCase):
         self.assertContains(page, "edit_master:")
         self.assertContains(page, "delete_category:")
 
+    def test_the_shop_page_gives_an_item_its_missing_card(self):
+        """Opening one shop's page heals its catalogue before listing it."""
+        ShopProduct.objects.filter(shop=self.fig_tree, product=self.blue_ice).delete()
+        self.client.force_login(self.owner)
+        page = self.client.get(
+            reverse("shop_pricing"), {"shop": self.fig_tree.pk}
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertTrue(
+            ShopProduct.objects.filter(
+                shop=self.fig_tree, product=self.blue_ice
+            ).exists()
+        )
+
 
 class ShopProfitSheetTests(BaseDataTestCase):
     """Manual daily quantities and expense deductions stay shop-scoped."""
@@ -2093,6 +2107,73 @@ class DailySalesSheetTests(BaseDataTestCase):
         self.assertContains(response, f'name="add_{self.gilbeys.pk}"')
         self.assertContains(response, f'name="close_{self.gilbeys.pk}"')
         self.assertNotContains(response, f'name="total_{self.gilbeys.pk}"')
+
+    def test_a_ticked_item_appears_on_both_sheets_even_at_zero_price(self):
+        """A ticked card that is not priced yet still gets a row somewhere."""
+        ShopProduct.objects.filter(shop=self.fig_tree, product=self.blue_ice).update(
+            cost_price=Decimal("0.00"),
+            selling_price=Decimal("0.00"),
+            is_active=True,
+        )
+        self.client.force_login(self.fig_manager)
+        sheet = self.client.get(reverse(self.SHEET))
+        self.assertIn("Blue Ice", {row["product"].name for row in sheet.context["rows"]})
+
+        self.client.force_login(self.owner)
+        profit = self.client.get(
+            reverse("shop_profit_sheet", args=[self.fig_tree.pk])
+        )
+        self.assertIn(
+            "Blue Ice",
+            {row["card"].product.name for row in profit.context["rows"]},
+        )
+
+    def test_an_opening_count_that_differs_from_yesterdays_close_warns(self):
+        """A typed opening that disagrees with the last closing is flagged."""
+        self.client.force_login(self.fig_manager)
+        yesterday = timezone.localdate() - timedelta(days=1)
+        payload = self.stock(self.gilbeys, additional="10", closing="6")
+        payload["day"] = yesterday.isoformat()
+        self.client.post(reverse(self.SHEET), payload)
+
+        payload = self.stock(self.gilbeys, additional="6", closing="2")
+        payload[f"open_{self.gilbeys.pk}"] = "4"
+        response = self.client.post(reverse(self.SHEET), payload, follow=True)
+        self.assertContains(response, "differs from the previous closing stock")
+
+    def test_the_owner_sees_opening_stock_alerts(self):
+        """The owner dashboard lists the mismatched opening counts."""
+        yesterday = timezone.localdate() - timedelta(days=1)
+        DailySale.objects.create(
+            shop=self.fig_tree,
+            product=self.gilbeys,
+            sale_date=yesterday,
+            opening_stock=Decimal("0"),
+            additional_stock=Decimal("10"),
+            total_stock=Decimal("10"),
+            closing_stock=Decimal("6"),
+            recorded_by=self.fig_manager,
+        )
+        DailySale.objects.create(
+            shop=self.fig_tree,
+            product=self.gilbeys,
+            sale_date=timezone.localdate(),
+            opening_stock=Decimal("4"),
+            additional_stock=Decimal("6"),
+            total_stock=Decimal("10"),
+            closing_stock=Decimal("2"),
+            recorded_by=self.fig_manager,
+        )
+
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("owner_dashboard"))
+        alerts = page.context["stock_alerts"]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["shop"], self.fig_tree)
+        self.assertEqual(alerts[0]["product"], self.gilbeys)
+        self.assertEqual(alerts[0]["opening"], Decimal("4"))
+        self.assertEqual(alerts[0]["previous"], Decimal("6"))
+        self.assertContains(page, "Stock count alerts")
 
     def test_a_whole_day_saves_in_one_submit(self):
         self.client.force_login(self.fig_manager)

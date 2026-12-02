@@ -181,10 +181,36 @@
 
 <main class="{% if request.resolver_match.url_name == 'login' %}w-full{% else %}mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8{% endif %}">
     {% if messages %}
-        <div class="mb-6 space-y-2">
+        <div id="toast-stack"
+             class="pointer-events-none fixed right-3 top-3 z-[10000] flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2"
+             aria-live="polite">
             {% for message in messages %}
-                <div class="rounded-lg px-4 py-3 text-sm font-medium shadow-sm {{ message.tags }}">
-                    {{ message }}
+                <div class="toast pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-white p-3.5 shadow-xl transition duration-200
+                            {% if 'success' in message.tags %}border-emerald-200
+                            {% elif 'error' in message.tags %}border-rose-200
+                            {% elif 'warning' in message.tags %}border-amber-200
+                            {% else %}border-slate-200{% endif %}"
+                     role="status" data-toast>
+                    <span class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full
+                                 {% if 'success' in message.tags %}bg-emerald-100 text-emerald-700
+                                 {% elif 'error' in message.tags %}bg-rose-100 text-rose-700
+                                 {% elif 'warning' in message.tags %}bg-amber-100 text-amber-700
+                                 {% else %}bg-indigo-100 text-indigo-700{% endif %}">
+                        {% if 'success' in message.tags %}
+                            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+                        {% elif 'error' in message.tags %}
+                            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke-linecap="round"></path></svg>
+                        {% elif 'warning' in message.tags %}
+                            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 3.5v.5" stroke-linecap="round"></path></svg>
+                        {% else %}
+                            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8h.01M11 12h1v4h1" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+                        {% endif %}
+                    </span>
+                    <p class="flex-1 text-sm font-medium text-slate-800">{{ message }}</p>
+                    <button type="button" data-dismiss-toast aria-label="Dismiss message"
+                            class="rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
+                        ✕
+                    </button>
                 </div>
             {% endfor %}
         </div>
@@ -200,6 +226,21 @@
 {% endif %}
 
 {% block scripts %}{% endblock %}
+<script>
+  // Toasts fade out on their own and can be dismissed by hand.
+  document.querySelectorAll('[data-toast]').forEach(function (toast) {
+    var closed = false;
+    var dismiss = function () {
+      if (closed) return;
+      closed = true;
+      toast.classList.add('opacity-0', 'translate-x-2');
+      setTimeout(function () { toast.remove(); }, 200);
+    };
+    var button = toast.querySelector('[data-dismiss-toast]');
+    if (button) button.addEventListener('click', dismiss);
+    setTimeout(dismiss, 9000);
+  });
+</script>
 <script>
   (function () {
     var overlay = document.getElementById('page-loader');
@@ -222,6 +263,9 @@
       if (event.persisted) {
         document.querySelectorAll('form[data-submitting]').forEach(function (form) {
           form.removeAttribute('data-submitting');
+          form.querySelectorAll('input[type="hidden"][data-action-carrier]').forEach(function (field) {
+            field.remove();
+          });
           form.querySelectorAll('[type="submit"][data-loading]').forEach(function (btn) {
             btn.disabled = false;
             if (btn.dataset.originalText) btn.textContent = btn.dataset.originalText;
@@ -248,12 +292,23 @@
       if (event.defaultPrevented || (form.target && form.target !== '_self')) return;
       if (form.dataset.submitting) { event.preventDefault(); return; }
       form.dataset.submitting = '1';
-      form.querySelectorAll('[type="submit"]').forEach(function (btn) {
-        btn.dataset.loading = '1';
-        if (!btn.dataset.originalText) btn.dataset.originalText = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = 'Saving...';
-      });
+      var submitter = event.submitter || form.querySelector('[type="submit"]');
+      if (submitter) {
+        if (!submitter.dataset.originalText) submitter.dataset.originalText = submitter.textContent;
+        // A disabled button is left out of the submitted payload, so carry its
+        // name/value (e.g. the pricing sheet's action=...) in a hidden field.
+        if (submitter.name) {
+          var carrier = document.createElement('input');
+          carrier.type = 'hidden';
+          carrier.name = submitter.name;
+          carrier.value = submitter.value;
+          carrier.dataset.actionCarrier = '1';
+          form.appendChild(carrier);
+        }
+        submitter.dataset.loading = '1';
+        if (submitter.dataset.loadingText) submitter.textContent = submitter.dataset.loadingText;
+        submitter.disabled = true;
+      }
       show();
     });
   })();

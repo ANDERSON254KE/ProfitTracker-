@@ -13,6 +13,7 @@ computed by the model.
 
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from difflib import SequenceMatcher
 from io import BytesIO, StringIO
 from urllib.parse import urlencode
 import csv
@@ -56,6 +57,7 @@ from .models import (
     CustomUser,
     DailySale,
     MasterProduct,
+    ProductCategory,
     Shop,
     ShopDailyCash,
     ShopDailyProfit,
@@ -71,6 +73,10 @@ OWNER_TREND_DAYS = 7
 OWNER_CHART_DAYS = 30
 #: Products listed in the owner's "top products" chart.
 OWNER_TOP_PRODUCTS = 10
+
+#: How many days back the owner's stock-count alerts look, and how many to show.
+OWNER_STOCK_ALERT_DAYS = 7
+OWNER_STOCK_ALERTS = 10
 #: Number of recent sale lines shown on a manager's dashboard.
 MANAGER_HISTORY_ROWS = 15
 #: Rows per page in a shop report's dated profit table.
@@ -232,23 +238,33 @@ def _parse_money_input(raw, label):
     return candidate, None
 
 
-def _category_options():
-    """Return every product category, price-list order first, then alphabetical.
+def _managed_categories():
+    """Return categories that have items or were created in the manager sheet.
 
-    Categories are not a table of their own: a category is a value on
-    :class:`~tracker.models.MasterProduct`, so this list is the union of the
-    spreadsheet's categories and whatever has been typed since.
+    A category with no items only survives because the owner created it in the
+    Categories section; those names live in :class:`~tracker.models.ProductCategory`.
+    """
+    names = set(
+        MasterProduct.objects.exclude(category="")
+        .values_list("category", flat=True)
+        .distinct()
+    )
+    names.update(ProductCategory.objects.values_list("name", flat=True))
+    return sorted(names, key=str.casefold)
+
+
+def _category_options():
+    """Return every category the owner can pick, price-list order first.
+
+    The spreadsheet's categories come first, even when no item currently uses
+    them, so typing an old category joins it rather than creating a new one.
+    Categories created since then follow alphabetically.
     """
     categories = []
     for _, category in price_list_order():
         if category and category not in categories:
             categories.append(category)
-    for category in (
-        MasterProduct.objects.exclude(category="")
-        .values_list("category", flat=True)
-        .distinct()
-        .order_by("category")
-    ):
+    for category in _managed_categories():
         if category not in categories:
             categories.append(category)
     return categories
@@ -257,17 +273,40 @@ def _category_options():
 def _resolve_category(raw) -> str:
     """Return the spelling already in use for ``raw``, or ``raw`` when new.
 
-    The price list spells categories its own way (``cigarettes``). An item
-    typed as ``Cigarretes`` belongs in that same section; without this the
-    second spelling becomes a separate category that sorts after every other
-    one, so the item looks like it never made it onto the sheets.
+    Matching ignores case (the price list spells categories its own way) and
+    allows small spelling slips such as ``Cigarretes`` for ``cigarettes``, so a
+    mistyped category joins the existing section instead of silently creating a
+    look-alike one that sorts after everything else.
     """
     name = (raw or "").strip()
     if not name:
         return ""
-    for category in _category_options():
-        if category.casefold() == name.casefold():
+    options = _category_options()
+    folded = name.casefold()
+    for category in options:
+        if category.casefold() == folded:
             return category
+
+    # Only compare plain words of a similar length: sizes such as 750ml and
+    # 350ml are deliberately separate and must never be merged.
+    if len(folded) >= 5 and folded.isalpha():
+        best = None
+        best_ratio = 0.0
+        for category in options:
+            candidate = category.casefold()
+            if (
+                len(candidate) < 5
+                or not candidate.isalpha()
+                or candidate[0] != folded[0]
+                or abs(len(candidate) - len(folded)) > 1
+            ):
+                continue
+            ratio = SequenceMatcher(None, folded, candidate).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best = category
+        if best is not None and best_ratio >= 0.9:
+            return best
     return name
 
 
@@ -298,6 +337,25 @@ def _ensure_shop_cards(shop) -> int:
         return 0
     ShopProduct.objects.bulk_create(missing, ignore_conflicts=True)
     return len(missing)
+
+
+def _repair_catalogue(shop):
+    """Create missing cards and re-enable manually added items for ``shop``.
+
+    Price-list imports switch off cards that are not in the spreadsheet. Manual
+    products are exempt, but cards switched off before that rule existed (the
+    new cigarette lines were the common case) stay hidden until this runs.
+    Returns ``(created, reactivated)``.
+    """
+    created = _ensure_shop_cards(shop)
+    reactivated = 0
+    if shop is not None:
+        reactivated = (
+            ShopProduct.objects.filter(
+                shop=shop, product__is_manual=True, is_active=False
+            ).update(is_active=True)
+        )
+    return created, reactivated
 
 
 def _restore_shop_cards(product) -> tuple[int, int]:
@@ -334,6 +392,46 @@ def _hidden_product_ids() -> set[int]:
         ShopProduct.objects.filter(is_active=True).values_list("product_id", flat=True)
     )
     return set(MasterProduct.objects.values_list("pk", flat=True)) - active
+
+
+def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS):
+    """Return stock rows whose opening count differs from the last closing.
+
+    The daily sheet pre-fills opening stock from the previous closing stock, so
+    a typed opening that differs is either a recount or a typing mistake. The
+    owner should see both, with the numbers side by side, because the sheet
+    derives units sold from the opening count.
+    """
+    today = timezone.localdate()
+    start = today - timedelta(days=days_back - 1)
+    alerts = []
+    previous = {}
+    rows = (
+        DailySale.objects.filter(total_stock__isnull=False)
+        .select_related("shop", "product")
+        .order_by("shop_id", "product_id", "sale_date", "pk")
+    )
+    for sale in rows:
+        key = (sale.shop_id, sale.product_id)
+        last = previous.get(key)
+        if (
+            last is not None
+            and sale.sale_date >= start
+            and sale.opening_stock != last[0]
+        ):
+            alerts.append(
+                {
+                    "shop": sale.shop,
+                    "product": sale.product,
+                    "date": sale.sale_date,
+                    "opening": sale.opening_stock,
+                    "previous": last[0],
+                    "previous_date": last[1],
+                }
+            )
+        previous[key] = (sale.closing_stock, sale.sale_date)
+    alerts.sort(key=lambda alert: alert["date"], reverse=True)
+    return alerts[:OWNER_STOCK_ALERTS]
 
 
 def _daily_sheet_openings(shop, day):
@@ -614,6 +712,7 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
                 }
             )
         context["trend_rows"] = trend_rows
+        context["stock_alerts"] = _opening_stock_alerts()
         context["today"] = today
         context["today_sales"] = list(
             sales.filter(sale_date=today)
@@ -1532,6 +1631,17 @@ class ShopPricingView(OwnerRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         """Render the price editor, one card per shop (or a single shop)."""
         shop = self._current_shop(request)
+        if shop is not None:
+            # A card the owner ticked but an earlier import switched off leaves
+            # the item invisible on the shop's daily and profit sheets, so heal
+            # the shop being edited before listing it.
+            created, reactivated = _repair_catalogue(shop)
+            if created or reactivated:
+                messages.success(
+                    request,
+                    f"Restored {created + reactivated} item(s) for {shop.name} "
+                    "so they show on its sheets again.",
+                )
         grouped = {}
         shop_products = ShopProduct.objects.select_related("shop", "product").order_by(
             "shop__name", "product__name"

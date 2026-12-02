@@ -331,6 +331,19 @@ class DailySalesSheetForm(forms.Form):
             if opening is None:
                 opening = Decimal(self.openings.get(product_id, Decimal("0.00")))
 
+            # Opening stock is pre-filled from the previous closing stock, so a
+            # typed figure that differs is a recount or a typo. The owner should
+            # know, because units sold are derived from this number.
+            previous_closing = self.openings.get(product_id)
+            if previous_closing is not None and opening != Decimal(
+                str(previous_closing)
+            ):
+                self.warnings.append(
+                    f"{label}: opening stock {opening:f} differs from the "
+                    f"previous closing stock {Decimal(str(previous_closing)):f}. "
+                    "The owner has been alerted."
+                )
+
             # Total stock is what the shelf should hold: opening + additions.
             # Nothing was typed for it, so derive it from the two figures.
             if total is None:

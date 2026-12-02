@@ -158,6 +158,25 @@ class MasterProduct(models.Model):
         return f"{self.name} ({self.category})" if self.category else self.name
 
 
+class ProductCategory(models.Model):
+    """A category the owner created before any item uses it.
+
+    Categories are normally just the ``category`` value on :class:`MasterProduct`.
+    This registry keeps an empty category in the pickers until the owner deletes
+    it, so items can be filed into it later.
+    """
+
+    name = models.CharField("Name", max_length=100, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Product Category"
+        verbose_name_plural = "Product Categories"
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class ShopProduct(models.Model):
     """The price of one :class:`MasterProduct` in one :class:`Shop`."""
 
