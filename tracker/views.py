@@ -22,7 +22,7 @@ from django.contrib.auth import login, update_session_auth_hash
 from django.contrib.auth.views import LoginView as AuthLoginView
 from django.contrib.auth.views import LogoutView as AuthLogoutView
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F, ProtectedError, Q, Sum
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -232,6 +232,110 @@ def _parse_money_input(raw, label):
     return candidate, None
 
 
+def _category_options():
+    """Return every product category, price-list order first, then alphabetical.
+
+    Categories are not a table of their own: a category is a value on
+    :class:`~tracker.models.MasterProduct`, so this list is the union of the
+    spreadsheet's categories and whatever has been typed since.
+    """
+    categories = []
+    for _, category in price_list_order():
+        if category and category not in categories:
+            categories.append(category)
+    for category in (
+        MasterProduct.objects.exclude(category="")
+        .values_list("category", flat=True)
+        .distinct()
+        .order_by("category")
+    ):
+        if category not in categories:
+            categories.append(category)
+    return categories
+
+
+def _resolve_category(raw) -> str:
+    """Return the spelling already in use for ``raw``, or ``raw`` when new.
+
+    The price list spells categories its own way (``cigarettes``). An item
+    typed as ``Cigarretes`` belongs in that same section; without this the
+    second spelling becomes a separate category that sorts after every other
+    one, so the item looks like it never made it onto the sheets.
+    """
+    name = (raw or "").strip()
+    if not name:
+        return ""
+    for category in _category_options():
+        if category.casefold() == name.casefold():
+            return category
+    return name
+
+
+def _ensure_shop_cards(shop) -> int:
+    """Give ``shop`` a price card for every catalogue item it is missing.
+
+    Sheets are built from :class:`~tracker.models.ShopProduct` rows, so a
+    product without a card for the shop never appears on that shop's daily
+    sheet or profit sheet. Products added before the shop existed, or imported
+    straight into :class:`~tracker.models.MasterProduct`, would otherwise just
+    be invisible. Returns how many cards were created.
+    """
+    if shop is None:
+        return 0
+    existing = set(
+        ShopProduct.objects.filter(shop=shop).values_list("product_id", flat=True)
+    )
+    missing = [
+        ShopProduct(
+            shop=shop,
+            product=product,
+            cost_price=Decimal("0.00"),
+            selling_price=Decimal("0.00"),
+        )
+        for product in MasterProduct.objects.exclude(pk__in=existing)
+    ]
+    if not missing:
+        return 0
+    ShopProduct.objects.bulk_create(missing, ignore_conflicts=True)
+    return len(missing)
+
+
+def _restore_shop_cards(product) -> tuple[int, int]:
+    """Put ``product`` back on every shop's sheets.
+
+    A card that already exists but is inactive is left out of the daily sheet,
+    the profit sheet and the priced list, so a product can vanish from every
+    page while still being in the catalogue. Reactivating the card is the fix;
+    the sheets only read active cards. Returns how many cards were created and
+    how many were switched back on.
+    """
+    created = 0
+    reactivated = 0
+    for shop in Shop.objects.all():
+        card = ShopProduct.objects.filter(shop=shop, product=product).first()
+        if card is None:
+            ShopProduct.objects.create(
+                shop=shop,
+                product=product,
+                cost_price=Decimal("0.00"),
+                selling_price=Decimal("0.00"),
+            )
+            created += 1
+        elif not card.is_active:
+            card.is_active = True
+            card.save(update_fields=["is_active"])
+            reactivated += 1
+    return created, reactivated
+
+
+def _hidden_product_ids() -> set[int]:
+    """Return the ids of catalogue items that no shop's sheets show."""
+    active = set(
+        ShopProduct.objects.filter(is_active=True).values_list("product_id", flat=True)
+    )
+    return set(MasterProduct.objects.values_list("pk", flat=True)) - active
+
+
 def _daily_sheet_openings(shop, day):
     """Return ``product_id -> last known closing stock`` before ``day``."""
     openings = {}
@@ -255,6 +359,10 @@ def build_daily_sheet_context(shop, day=None):
     """
     today = timezone.localdate()
     day = day or today
+
+    # Heal the catalogue first: an item with no price card for this shop has
+    # no row on the sheet at all, which reads as a missing product.
+    _ensure_shop_cards(shop)
 
     price_card = list(
         ShopProduct.objects.filter(shop=shop, is_active=True)
@@ -992,6 +1100,9 @@ class ShopProfitSheetView(OwnerRequiredMixin, ManagerShopAccessMixin, TemplateVi
         posted = posted or {}
         expense_start = expense_end = day
         expense_dates = [day]
+        # Same healing as the daily sheet: an item with no price card for this
+        # shop has no row here either.
+        _ensure_shop_cards(self.shop)
         cards = ShopProduct.objects.filter(
             shop=self.shop, is_active=True
         ).select_related("product").order_by("product__name", "product__category")
@@ -1385,6 +1496,21 @@ class ShopPricingView(OwnerRequiredMixin, View):
     narrows the page to a single shop's card; without the parameter every
     shop is shown. ``POST`` accepts ``shop_product-<pk>-<field>`` inputs and
     updates each row, so the owner can correct many prices in one submit.
+
+    The other buttons on the page post their own ``action`` instead, so one
+    submit never does two jobs at once:
+
+    * ``add_product`` -- the common sheet's add form (name + category).
+    * ``edit_master:<pk>`` -- one item's edit button: rename it or move it to
+      another category.
+    * ``rename_category:<old>`` -- rename a whole category.
+    * ``delete_category:<old>`` -- delete a category, moving its items onto
+      the chosen category (or leaving them uncategorised).
+    * ``sync_catalogue`` -- give every shop a price card for every item, so
+      nothing is missing from the daily and profit sheets.
+    * ``restore_product:<pk>`` -- switch one item's hidden card back on for
+      every shop, so it shows on the sheets again.
+    * ``restore_hidden`` -- do the same for every item that no shop shows.
     """
 
     template_name = "tracker/shop_pricing.html"
@@ -1395,6 +1521,13 @@ class ShopPricingView(OwnerRequiredMixin, View):
         if not raw:
             return None
         return get_object_or_404(Shop, pk=raw)
+
+    def _redirect_url(self, shop):
+        """Return the pricing page URL, keeping the shop scope when there is one."""
+        url = reverse("shop_pricing")
+        if shop is not None:
+            url += f"?shop={shop.pk}"
+        return url
 
     def get(self, request, *args, **kwargs):
         """Render the price editor, one card per shop (or a single shop)."""
@@ -1408,17 +1541,17 @@ class ShopPricingView(OwnerRequiredMixin, View):
         for sp in shop_products:
             grouped.setdefault(sp.shop, []).append(sp)
 
-        products = MasterProduct.objects.all().order_by("name", "category")
+        products = list(MasterProduct.objects.all().order_by("name", "category"))
+        hidden_ids = _hidden_product_ids()
+        categories = _category_options()
 
-        categories = []
-        for _, category in price_list_order():
-            if category and category not in categories:
-                categories.append(category)
-        for category in MasterProduct.objects.exclude(category="").values_list(
-            "category", flat=True
-        ).distinct():
-            if category not in categories:
-                categories.append(category)
+        counts = {}
+        for product in products:
+            counts[product.category] = counts.get(product.category, 0) + 1
+        category_rows = [
+            {"name": category, "count": counts.get(category, 0)}
+            for category in categories
+        ]
 
         return render(
             request,
@@ -1428,13 +1561,168 @@ class ShopPricingView(OwnerRequiredMixin, View):
                 "shops": Shop.objects.all(),
                 "current_shop": shop,
                 "products": products,
+                "hidden_ids": hidden_ids,
+                "hidden_count": len(hidden_ids),
                 "categories": categories,
+                "category_rows": category_rows,
+                "uncategorised_count": counts.get("", 0),
             },
         )
+
+    def _rename_category(self, request, old, shop):
+        """Move every item in ``old`` onto the submitted category name."""
+        new = _resolve_category(request.POST.get(f"cat_new_{old}"))
+        products = list(MasterProduct.objects.filter(category=old).order_by("name"))
+        if not products:
+            messages.warning(request, f"'{old}' has no items to rename.")
+        elif not new:
+            messages.error(request, "Enter the new category name.")
+        elif new == old:
+            messages.warning(request, "No category change was submitted.")
+        else:
+            changed = 0
+            clashes = 0
+            for product in products:
+                try:
+                    with transaction.atomic():
+                        product.category = new
+                        product.save(update_fields=["category"])
+                except IntegrityError:
+                    clashes += 1
+                else:
+                    changed += 1
+            label = new if new else "Uncategorised"
+            if changed:
+                messages.success(
+                    request, f"Renamed '{old}' to '{label}' for {changed} item(s)."
+                )
+            if clashes:
+                messages.warning(
+                    request,
+                    f"{clashes} item(s) were left on '{old}': a product with the "
+                    f"same name already exists in '{label}'.",
+                )
+        return redirect(self._redirect_url(shop))
+
+    def _delete_category(self, request, old, shop):
+        """Remove a category, moving its items onto the chosen target."""
+        target = _resolve_category(request.POST.get(f"cat_move_{old}"))
+        products = list(MasterProduct.objects.filter(category=old).order_by("name"))
+        changed = 0
+        clashes = 0
+        for product in products:
+            try:
+                with transaction.atomic():
+                    product.category = target
+                    product.save(update_fields=["category"])
+            except IntegrityError:
+                clashes += 1
+            else:
+                changed += 1
+        label = target if target else "Uncategorised"
+        if changed:
+            messages.success(
+                request,
+                f"Deleted '{old}': moved {changed} item(s) to '{label}'.",
+            )
+        if clashes:
+            messages.warning(
+                request,
+                f"{clashes} item(s) stayed on '{old}': a product with the same "
+                f"name already exists in '{label}'.",
+            )
+        if not products:
+            messages.warning(request, f"'{old}' has no items.")
+        return redirect(self._redirect_url(shop))
+
+    def _edit_master(self, request, pk, shop):
+        """Save one item's name and category from its row's edit button."""
+        product = MasterProduct.objects.filter(pk=pk).first()
+        if product is None:
+            messages.error(request, "That item no longer exists.")
+            return redirect(self._redirect_url(shop))
+
+        name = (request.POST.get(f"master-{pk}-name") or "").strip()
+        category = _resolve_category(request.POST.get(f"master-{pk}-category"))
+        if not name:
+            messages.error(request, f"Product #{pk}: name cannot be empty.")
+            return redirect(self._redirect_url(shop))
+        if name == product.name and category == product.category:
+            messages.warning(request, f"'{name}' was not changed.")
+            return redirect(self._redirect_url(shop))
+
+        label = product.name
+        product.name = name
+        product.category = category
+        try:
+            product.save(update_fields=["name", "category"])
+        except IntegrityError:
+            messages.error(
+                request,
+                f"Could not save '{label}' as '{name}': a product with the "
+                "same name already exists in that category.",
+            )
+        else:
+            messages.success(
+                request,
+                f"Saved '{label}' as '{name}'"
+                f"{f' in {category}' if category else ' without a category'}.",
+            )
+        return redirect(self._redirect_url(shop))
 
     def post(self, request, *args, **kwargs):
         """Apply the submitted prices, then redirect back with a summary."""
         shop = self._current_shop(request)
+        action = (request.POST.get("action") or "").strip()
+
+        if action == "sync_catalogue":
+            created = sum(
+                _ensure_shop_cards(target_shop) for target_shop in Shop.objects.all()
+            )
+            if created:
+                messages.success(
+                    request,
+                    f"Added {created} missing price card(s), so every item now "
+                    "appears on its shop's sheets. Set the prices that are 0.00.",
+                )
+            else:
+                messages.success(
+                    request, "Every shop already has a card for every item."
+                )
+            return redirect(self._redirect_url(shop))
+
+        kind, _, value = action.partition(":")
+        if kind == "restore_product" and value.isdigit():
+            product = MasterProduct.objects.filter(pk=int(value)).first()
+            if product is None:
+                messages.error(request, "That item no longer exists.")
+                return redirect(self._redirect_url(shop))
+            created, reactivated = _restore_shop_cards(product)
+            messages.success(
+                request,
+                f"'{product.name}' is back on every shop's sheets"
+                f"{f' ({created} new card(s), {reactivated} switched back on)' if created or reactivated else ' (already shown)'}.",
+            )
+            return redirect(self._redirect_url(shop))
+        if kind == "restore_hidden":
+            hidden = list(MasterProduct.objects.filter(pk__in=_hidden_product_ids()))
+            if not hidden:
+                messages.success(request, "Every item is already on the sheets.")
+            else:
+                for product in hidden:
+                    _restore_shop_cards(product)
+                names = ", ".join(product.name for product in hidden)
+                messages.success(
+                    request,
+                    f"Showed {len(hidden)} hidden item(s) on every shop's sheets: {names}.",
+                )
+            return redirect(self._redirect_url(shop))
+        if kind == "rename_category" and value:
+            return self._rename_category(request, value, shop)
+        if kind == "delete_category" and value:
+            return self._delete_category(request, value, shop)
+        if kind == "edit_master" and value.isdigit():
+            return self._edit_master(request, int(value), shop)
 
         # --- Product catalog edits (common sheet): add / rename items ---
         product_updates = 0
@@ -1446,6 +1734,7 @@ class ShopPricingView(OwnerRequiredMixin, View):
             if new_name and not new_category:
                 messages.error(request, "Enter a name for the new category.")
                 new_name = ""
+        new_category = _resolve_category(new_category)
         if new_name:
             try:
                 with transaction.atomic():
@@ -1479,7 +1768,7 @@ class ShopPricingView(OwnerRequiredMixin, View):
             if name_raw is None:
                 continue
             name_raw = name_raw.strip()
-            cat_raw = (request.POST.get(prefix + "category") or "").strip()
+            cat_raw = _resolve_category(request.POST.get(prefix + "category"))
             if not name_raw:
                 messages.error(request, f"Product #{mp.pk}: name cannot be empty.")
                 continue
@@ -1533,9 +1822,7 @@ class ShopPricingView(OwnerRequiredMixin, View):
             messages.success(request, f"Saved prices for {updates} product(s).")
         else:
             messages.warning(request, "No price changes were submitted.")
-        if shop is not None:
-            return redirect(f"{reverse('shop_pricing')}?shop={shop.pk}")
-        return redirect(reverse("shop_pricing"))
+        return redirect(self._redirect_url(shop))
 
 
 class ShopProductPriceAPIView(LoginRequiredMixin, ManagerShopAccessMixin, View):

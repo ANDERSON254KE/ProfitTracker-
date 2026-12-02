@@ -35,7 +35,7 @@ from tracker.models import (
     StockAddition,
 )
 from tracker.templatetags.money import ksh, signed_ksh, units
-from tracker.views import _stock_batch_profit_rows
+from tracker.views import _stock_batch_profit_rows, build_daily_sheet_context
 
 CustomUser = get_user_model()
 
@@ -1463,7 +1463,10 @@ class ShopPricingTests(BaseDataTestCase):
             response, reverse("shop_pricing"), fetch_redirect_response=False
         )
 
-        product = MasterProduct.objects.get(name="Fanta", category="Soda")
+        # Categories are matched case-insensitively against the ones already in
+        # use (the price list spells this one "soda"), so typing "Soda" joins
+        # that section instead of creating a second one that sorts elsewhere.
+        product = MasterProduct.objects.get(name="Fanta", category="soda")
         for shop in (self.fig_tree, self.empire):
             card = ShopProduct.objects.get(shop=shop, product=product)
             self.assertEqual(card.cost_price, Decimal("0.00"))
@@ -1524,6 +1527,141 @@ class ShopPricingTests(BaseDataTestCase):
         self.assertEqual(response.status_code, 403)
         card.refresh_from_db()
         self.assertEqual(card.cost_price, Decimal("450.00"))
+
+
+class CommonSheetActionTests(BaseDataTestCase):
+    """Searching, editing and deleting items on the Common product sheet."""
+
+    def test_an_items_edit_button_moves_it_to_another_category(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("shop_pricing"),
+            {
+                "shop": self.fig_tree.pk,
+                "action": f"edit_master:{self.gilbeys.pk}",
+                f"master-{self.gilbeys.pk}-name": "Gilbeys 250ml",
+                f"master-{self.gilbeys.pk}-category": "350ml",
+            },
+        )
+        self.assertRedirects(
+            response,
+            f"{reverse('shop_pricing')}?shop={self.fig_tree.pk}",
+            fetch_redirect_response=False,
+        )
+        self.gilbeys.refresh_from_db()
+        self.assertEqual(self.gilbeys.name, "Gilbeys 250ml")
+        self.assertEqual(self.gilbeys.category, "350ml")
+
+    def test_a_category_can_be_renamed_for_every_item(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("shop_pricing"),
+            {"action": "rename_category:250ml", "cat_new_250ml": "250 ml"},
+        )
+        self.assertRedirects(
+            response, reverse("shop_pricing"), fetch_redirect_response=False
+        )
+        self.assertFalse(MasterProduct.objects.filter(category="250ml").exists())
+        self.assertEqual(MasterProduct.objects.filter(category="250 ml").count(), 2)
+
+    def test_deleting_a_category_moves_its_items(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("shop_pricing"),
+            {"action": "delete_category:250ml", "cat_move_250ml": ""},
+        )
+        self.assertRedirects(
+            response, reverse("shop_pricing"), fetch_redirect_response=False
+        )
+        self.assertFalse(MasterProduct.objects.filter(category="250ml").exists())
+        self.assertEqual(MasterProduct.objects.filter(category="").count(), 2)
+
+    def test_an_item_without_a_price_card_still_reaches_the_sheet(self):
+        # Empire does not stock Blue Ice, so the sheet used to omit it entirely.
+        self.assertFalse(
+            ShopProduct.objects.filter(shop=self.empire, product=self.blue_ice).exists()
+        )
+        context = build_daily_sheet_context(self.empire)
+        self.assertIn("Blue Ice", {row["product"].name for row in context["rows"]})
+        self.assertTrue(
+            ShopProduct.objects.filter(shop=self.empire, product=self.blue_ice).exists()
+        )
+
+    def test_the_missing_items_button_prices_every_shop(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("shop_pricing"), {"action": "sync_catalogue"}
+        )
+        self.assertRedirects(
+            response, reverse("shop_pricing"), fetch_redirect_response=False
+        )
+        for shop in (self.fig_tree, self.empire):
+            self.assertTrue(
+                ShopProduct.objects.filter(shop=shop, product=self.blue_ice).exists()
+            )
+
+    def _hide_everywhere(self, product):
+        """Give every shop an inactive card, the way the price import can."""
+        for shop in Shop.objects.all():
+            ShopProduct.objects.get_or_create(
+                shop=shop,
+                product=product,
+                defaults={"cost_price": Decimal("0.00"), "selling_price": Decimal("0.00")},
+            )
+        ShopProduct.objects.filter(product=product).update(is_active=False)
+
+    def test_a_hidden_item_is_flagged_and_can_be_shown_again(self):
+        self._hide_everywhere(self.blue_ice)
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("shop_pricing"))
+        self.assertIn(self.blue_ice.pk, page.context["hidden_ids"])
+        self.assertContains(page, f"restore_product:{self.blue_ice.pk}")
+        self.assertNotIn(
+            "Blue Ice",
+            {row["product"].name for row in build_daily_sheet_context(self.fig_tree)["rows"]},
+        )
+
+        response = self.client.post(
+            reverse("shop_pricing"),
+            {"action": f"restore_product:{self.blue_ice.pk}"},
+        )
+        self.assertRedirects(
+            response, reverse("shop_pricing"), fetch_redirect_response=False
+        )
+        self.assertTrue(
+            all(
+                card.is_active
+                for card in ShopProduct.objects.filter(product=self.blue_ice)
+            )
+        )
+        self.assertIn(
+            "Blue Ice",
+            {row["product"].name for row in build_daily_sheet_context(self.fig_tree)["rows"]},
+        )
+
+    def test_the_hidden_items_button_shows_every_hidden_item(self):
+        self._hide_everywhere(self.blue_ice)
+        self.client.force_login(self.owner)
+        self.assertContains(
+            self.client.get(reverse("shop_pricing")), "restore_hidden"
+        )
+        self.client.post(reverse("shop_pricing"), {"action": "restore_hidden"})
+        self.assertTrue(
+            all(
+                card.is_active
+                for card in ShopProduct.objects.filter(product=self.blue_ice)
+            )
+        )
+        self.assertNotContains(
+            self.client.get(reverse("shop_pricing")), "restore_hidden"
+        )
+
+    def test_the_page_offers_search_and_category_controls(self):
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("shop_pricing"))
+        self.assertContains(page, 'id="master-search"')
+        self.assertContains(page, "edit_master:")
+        self.assertContains(page, "delete_category:")
 
 
 class ShopProfitSheetTests(BaseDataTestCase):

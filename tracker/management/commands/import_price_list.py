@@ -84,7 +84,8 @@ class Command(BaseCommand):
         if not shops:
             raise CommandError("No shops exist yet. Run setup_initial_data first.")
 
-        created_products = created_prices = updated = skipped = deactivated = 0
+        created_products = created_prices = updated = skipped = 0
+        deactivated = reactivated = 0
 
         with transaction.atomic():
             seen_ids = set()
@@ -131,7 +132,7 @@ class Command(BaseCommand):
                         if not shop_product.is_active:
                             shop_product.is_active = True
                             shop_product.save(update_fields=["is_active"])
-                            deactivated += 1
+                            reactivated += 1
 
             # Anything that disappeared from the sheet is switched off rather
             # than deleted, so past sales keep their product reference.
@@ -145,7 +146,8 @@ class Command(BaseCommand):
             self.style.SUCCESS(
                 f"Imported {created_products} new product(s); {created_prices} price row(s) "
                 f"created, {updated} existing row(s) checked, {skipped} row(s) skipped, "
-                f"{deactivated} row(s) deactivated. Shops priced: {len(shops)}."
+                f"{reactivated} row(s) switched back on, {deactivated} row(s) "
+                f"deactivated. Shops priced: {len(shops)}."
             )
         )
 
