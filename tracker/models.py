@@ -455,6 +455,11 @@ class ShopExpense(models.Model):
         ordering = ["-expense_date", "-created_at"]
         indexes = [models.Index(fields=["shop", "-expense_date"], name="expense_shop_date_idx")]
 
+    @classmethod
+    def total_for_day(cls, shop, day) -> Decimal:
+        total = cls.objects.filter(shop=shop, expense_date=day).aggregate(total=Sum("amount"))["total"]
+        return (total or Decimal("0.00")).quantize(Decimal("0.01"))
+
     def __str__(self) -> str:
         return f"{self.description}: {self.amount} at {self.shop} on {self.expense_date}"
 
