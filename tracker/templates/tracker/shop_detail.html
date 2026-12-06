@@ -87,40 +87,42 @@
         <table class="min-w-full divide-y divide-slate-200 text-sm">
             <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
-                    <th class="px-5 py-3 text-left font-semibold">Product</th>
-                    <th class="px-5 py-3 text-left font-semibold">Category</th>
-                    <th class="px-5 py-3 text-right font-semibold">Price</th>
-                    <th class="px-5 py-3 text-right font-semibold">Units Sold</th>
-                    <th class="px-5 py-3 text-right font-semibold">Sales</th>
-                    <th class="px-5 py-3 text-right font-semibold">Profit</th>
+                    <th class="px-4 py-3 text-left font-semibold">Product</th>
+                    <th class="px-4 py-3 text-left font-semibold">Category</th>
+                    <th class="px-4 py-3 text-right font-semibold">Opening</th>
+                    <th class="px-4 py-3 text-right font-semibold">Added</th>
+                    <th class="px-4 py-3 text-right font-semibold">Total</th>
+                    <th class="px-4 py-3 text-right font-semibold">Closing</th>
+                    <th class="px-4 py-3 text-right font-semibold">Units sold</th>
+                    <th class="px-4 py-3 text-right font-semibold">Amount</th>
+                    <th class="px-4 py-3 text-right font-semibold">Profit</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
                 {% for sale in day_sales %}
                 <tr class="hover:bg-slate-50">
-                    <td class="px-5 py-3 font-medium text-slate-900">{{ sale.product.name }}</td>
-                    <td class="px-5 py-3 text-xs text-slate-500">{{ sale.product.category|default:"—" }}</td>
-                    <td class="px-5 py-3 text-right text-slate-600">{{ sale.unit_price_at_sale|ksh }}</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ sale.units_sold|units }}</td>
-                    <td class="px-5 py-3 text-right text-slate-700">{{ sale.total_revenue|ksh }}</td>
-                    <td class="px-5 py-3 text-right font-semibold {% if sale.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
-                        {{ sale.profit|ksh }}
-                    </td>
+                    <td class="px-4 py-3 font-medium text-slate-900">{{ sale.product.name }}</td>
+                    <td class="px-4 py-3 text-xs text-slate-500">{{ sale.product.category|default:"—" }}</td>
+                    <td class="px-4 py-3 text-right tabular-nums text-slate-700">{% if sale.opening_stock != None %}{{ sale.opening_stock|units }}{% else %}—{% endif %}</td>
+                    <td class="px-4 py-3 text-right tabular-nums text-slate-700">{% if sale.additional_stock != None %}{{ sale.additional_stock|units }}{% else %}—{% endif %}</td>
+                    <td class="px-4 py-3 text-right tabular-nums text-slate-700">{% if sale.total_stock != None %}{{ sale.total_stock|units }}{% else %}—{% endif %}</td>
+                    <td class="px-4 py-3 text-right tabular-nums text-slate-700">{% if sale.closing_stock != None %}{{ sale.closing_stock|units }}{% else %}—{% endif %}</td>
+                    <td class="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">{{ sale.units_sold|units }}</td>
+                    <td class="px-4 py-3 text-right tabular-nums text-slate-700">{{ sale.total_revenue|ksh }}</td>
+                    <td class="px-4 py-3 text-right font-semibold tabular-nums {% if sale.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ sale.profit|ksh }}</td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="6" class="px-5 py-6 text-center text-slate-500">Nothing was recorded on this date.</td>
+                    <td colspan="9" class="px-4 py-6 text-center text-slate-500">Nothing was recorded on this date.</td>
                 </tr>
                 {% endfor %}
             </tbody>
             <tfoot class="border-t border-slate-200 bg-slate-50 text-sm">
                 <tr>
-                    <td class="px-5 py-3 font-semibold text-slate-900" colspan="3">Day total</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ day_totals.units|units }}</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ day_totals.revenue|ksh }}</td>
-                    <td class="px-5 py-3 text-right font-bold {% if day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
-                        {{ day_totals.profit|ksh }}
-                    </td>
+                    <td class="px-4 py-3 font-semibold text-slate-900" colspan="6">Day total</td>
+                    <td class="px-4 py-3 text-right font-semibold text-slate-900">{{ day_totals.units|units }}</td>
+                    <td class="px-4 py-3 text-right font-semibold text-slate-900">{{ day_totals.revenue|ksh }}</td>
+                    <td class="px-4 py-3 text-right font-bold {% if day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ day_totals.profit|ksh }}</td>
                 </tr>
             </tfoot>
         </table>

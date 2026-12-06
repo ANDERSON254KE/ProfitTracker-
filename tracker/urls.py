@@ -28,6 +28,9 @@ urlpatterns = [
     path("logout/", views.LogoutView.as_view(), name="logout"),
     # Owner area
     path("owner/dashboard/", views.OwnerDashboardView.as_view(), name="owner_dashboard"),
+    path("owner/alerts/", views.StockAlertsView.as_view(), name="stock_alerts"),
+    path("owner/alerts/dismiss/", views.DismissStockAlertView.as_view(), name="stock_alert_dismiss"),
+    path("owner/sheet-requests/<int:pk>/<str:decision>/", views.ReviewSheetEditRequestView.as_view(), name="sheet_edit_request_review"),
     path("owner/pricing/", views.ShopPricingView.as_view(), name="shop_pricing"),
     path("owner/profiles/", views.WorkerProfileView.as_view(), name="worker_profiles"),
     path(

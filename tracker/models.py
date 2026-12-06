@@ -593,3 +593,56 @@ class StockAddition(models.Model):
 
     def __str__(self) -> str:
         return f"{self.quantity} x {self.product} at {self.shop} on {self.added_on}"
+
+
+class DismissedStockAlert(models.Model):
+    """A stock-count alert the owner has dismissed."""
+
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="dismissed_stock_alerts")
+    product = models.ForeignKey(MasterProduct, on_delete=models.CASCADE, related_name="dismissed_stock_alerts")
+    sale_date = models.DateField()
+    previous_date = models.DateField()
+    opening_stock = models.DecimalField(max_digits=12, decimal_places=2)
+    previous_closing_stock = models.DecimalField(max_digits=12, decimal_places=2)
+    dismissed_by = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name="dismissed_stock_alerts")
+    dismissed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shop", "product", "sale_date", "previous_date", "opening_stock", "previous_closing_stock"],
+                name="unique_dismissed_stock_alert",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Dismissed alert {self.shop} {self.product} {self.sale_date}"
+
+
+class SheetEditRequest(models.Model):
+    """A manager's request to edit a daily sheet last recorded by someone else."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="sheet_edit_requests")
+    sale_date = models.DateField()
+    requested_by = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name="sheet_edit_requests")
+    previous_recorded_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="sheet_edits_requested_from"
+    )
+    payload = models.JSONField(default=dict)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    reviewed_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="reviewed_sheet_edit_requests"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.shop} {self.sale_date} {self.status}"

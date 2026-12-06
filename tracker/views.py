@@ -25,7 +25,7 @@ from django.contrib.auth.views import LogoutView as AuthLogoutView
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import F, ProtectedError, Q, Sum
-from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from django.http import HttpResponse, JsonResponse, QueryDict, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -56,8 +56,10 @@ from .mixins import (
 from .models import (
     CustomUser,
     DailySale,
+    DismissedStockAlert,
     MasterProduct,
     ProductCategory,
+    SheetEditRequest,
     Shop,
     ShopDailyCash,
     ShopDailyProfit,
@@ -394,7 +396,7 @@ def _hidden_product_ids() -> set[int]:
     return set(MasterProduct.objects.values_list("pk", flat=True)) - active
 
 
-def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS):
+def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS, include_dismissed=False, limit=OWNER_STOCK_ALERTS):
     """Return stock rows whose opening count differs from the last closing.
 
     The daily sheet pre-fills opening stock from the previous closing stock, so
@@ -404,6 +406,13 @@ def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS):
     """
     today = timezone.localdate()
     start = today - timedelta(days=days_back - 1)
+    dismissed = set()
+    if not include_dismissed:
+        dismissed = set(
+            DismissedStockAlert.objects.values_list(
+                "shop_id", "product_id", "sale_date", "previous_date", "opening_stock", "previous_closing_stock"
+            )
+        )
     alerts = []
     previous = {}
     rows = (
@@ -419,19 +428,28 @@ def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS):
             and sale.sale_date >= start
             and sale.opening_stock != last[0]
         ):
-            alerts.append(
-                {
-                    "shop": sale.shop,
-                    "product": sale.product,
-                    "date": sale.sale_date,
-                    "opening": sale.opening_stock,
-                    "previous": last[0],
-                    "previous_date": last[1],
-                }
+            ident = (
+                sale.shop_id,
+                sale.product_id,
+                sale.sale_date,
+                last[1],
+                sale.opening_stock,
+                last[0],
             )
+            if ident not in dismissed:
+                alerts.append(
+                    {
+                        "shop": sale.shop,
+                        "product": sale.product,
+                        "date": sale.sale_date,
+                        "opening": sale.opening_stock,
+                        "previous": last[0],
+                        "previous_date": last[1],
+                    }
+                )
         previous[key] = (sale.closing_stock, sale.sale_date)
-    alerts.sort(key=lambda alert: alert["date"], reverse=True)
-    return alerts[:OWNER_STOCK_ALERTS]
+    alerts.sort(key=lambda alert: (alert["date"], alert["shop"].name, alert["product"].name), reverse=True)
+    return alerts[:limit]
 
 
 def _daily_sheet_openings(shop, day):
@@ -712,13 +730,56 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
                 }
             )
         context["trend_rows"] = trend_rows
-        context["stock_alerts"] = _opening_stock_alerts()
+        context["stock_alerts"] = _opening_stock_alerts(limit=OWNER_STOCK_ALERTS)
+        context["stock_alert_count"] = len(context["stock_alerts"])
         context["today"] = today
-        context["today_sales"] = list(
-            sales.filter(sale_date=today)
-            .select_related("shop")
-            .order_by("shop__name", "product__name")
-        )
+
+        # "Latest trading day" snapshot across shops: use each shop's most recent sale date.
+        latest_by_shop = {
+            row["shop_id"]: row["latest"]
+            for row in sales.values("shop_id").annotate(latest=Max("sale_date"))
+        }
+        latest_rows = []
+        snapshot_totals = {
+            "sales": Decimal("0.00"),
+            "profit": Decimal("0.00"),
+            "expenses": Decimal("0.00"),
+            "mpesa": Decimal("0.00"),
+            "cash": Decimal("0.00"),
+        }
+        for shop in shops:
+            latest = latest_by_shop.get(shop.pk)
+            if latest is None:
+                continue
+            day_sales = sales.filter(shop=shop, sale_date=latest)
+            day_agg = day_sales.aggregate(revenue=Sum("total_revenue"), profit=Sum("profit"))
+            revenue = _money(day_agg["revenue"])
+            profit = _money(day_agg["profit"])
+            expenses = ShopExpense.total_for_day(shop, latest)
+            cash_row = ShopDailyCash.objects.filter(shop=shop, cash_date=latest).first()
+            mpesa = _money(cash_row.mpesa) if cash_row else Decimal("0.00")
+            bill_out = _money(cash_row.bill_out) if cash_row else Decimal("0.00")
+            bill_paid = _money(cash_row.bill_paid) if cash_row else Decimal("0.00")
+            cash = (revenue - mpesa - bill_out + bill_paid - expenses).quantize(Decimal("0.01"))
+            latest_rows.append(
+                {
+                    "shop": shop,
+                    "date": latest,
+                    "sales": revenue,
+                    "profit": (profit - expenses).quantize(Decimal("0.01")),
+                    "expenses": expenses,
+                    "mpesa": mpesa,
+                    "cash": cash,
+                }
+            )
+            snapshot_totals["sales"] += revenue
+            snapshot_totals["profit"] += (profit - expenses).quantize(Decimal("0.01"))
+            snapshot_totals["expenses"] += expenses
+            snapshot_totals["mpesa"] += mpesa
+            snapshot_totals["cash"] += cash
+        context["latest_day_rows"] = latest_rows
+        context["latest_day_totals"] = snapshot_totals
+        context["latest_day_label"] = max((r["date"] for r in latest_rows), default=None)
 
         # --- Chart payloads, rendered by Chart.js in the template ---
         week = sales.filter(sale_date__gte=window_start).aggregate(profit=Sum("profit"))
@@ -1046,6 +1107,29 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             expense_amount, error = _parse_money_input(raw_expenses, "Expenses")
             if error:
                 expense_errors.append(error)
+
+        # Managers cannot overwrite another person's saved sheet without owner approval.
+        if request.user.is_manager() and not request.user.is_owner():
+            existing = DailySale.objects.filter(shop=self.shop, sale_date=day, total_stock__isnull=False).select_related("recorded_by")
+            if existing.exists():
+                recorders = {s.recorded_by for s in existing if s.recorded_by_id}
+                if any((r is None) or (r.pk != request.user.pk) for r in recorders):
+                    if not form.is_valid() or not cash_form.is_valid() or expense_errors:
+                        context = build_daily_sheet_context(self.shop, day=day)
+                    else:
+                        payload = {
+                            "post": {k: request.POST.getlist(k) for k in request.POST.keys() if k != "csrfmiddlewaretoken"},
+                        }
+                        prev = next((r for r in recorders if r and r.pk != request.user.pk), None)
+                        SheetEditRequest.objects.create(
+                            shop=self.shop,
+                            sale_date=day,
+                            requested_by=request.user,
+                            previous_recorded_by=prev,
+                            payload=payload,
+                        )
+                        messages.warning(request, "This sheet was recorded by another manager. Your edit was sent to the owner for approval.")
+                        return self._redirect_to_day(day)
 
         if not form.is_valid() or not cash_form.is_valid() or expense_errors:
             # Re-render with what the user typed so nothing has to be retyped.
@@ -1655,13 +1739,27 @@ class ShopPricingView(OwnerRequiredMixin, View):
         hidden_ids = _hidden_product_ids()
         categories = _category_options()
 
+        price_map = {}
+        if shop is not None:
+            for sp in ShopProduct.objects.filter(shop=shop).select_related("product"):
+                price_map[sp.product_id] = sp
+        else:
+            # show a representative card (first shop) only for display; edits apply to all shops
+            for sp in ShopProduct.objects.select_related("product", "shop").order_by("shop__name"):
+                price_map.setdefault(sp.product_id, sp)
+
         counts = {}
         for product in products:
             counts[product.category] = counts.get(product.category, 0) + 1
+            product.shop_card = price_map.get(product.pk)
+        order = {name: index for index, name in enumerate(categories)}
         category_rows = [
             {"name": category, "count": counts.get(category, 0)}
-            for category in categories
+            for category in _managed_categories()
         ]
+        category_rows.sort(
+            key=lambda row: (order.get(row["name"], len(order)), row["name"].casefold())
+        )
 
         return render(
             request,
@@ -1679,11 +1777,35 @@ class ShopPricingView(OwnerRequiredMixin, View):
             },
         )
 
+    def _add_category(self, request, shop):
+        """Create an empty category so items can be filed into it later."""
+        raw = (request.POST.get("add_category_name") or "").strip()
+        if not raw:
+            messages.error(request, "Enter a category name.")
+            return redirect(self._redirect_url(shop))
+
+        name = _resolve_category(raw)
+        if name in _managed_categories():
+            messages.warning(request, f"'{name}' already exists.")
+            return redirect(self._redirect_url(shop))
+
+        try:
+            ProductCategory.objects.create(name=name)
+        except IntegrityError:
+            messages.warning(request, f"'{name}' already exists.")
+        else:
+            messages.success(
+                request,
+                f"Added category '{name}'. Add items to it from the common sheet.",
+            )
+        return redirect(self._redirect_url(shop))
+
     def _rename_category(self, request, old, shop):
         """Move every item in ``old`` onto the submitted category name."""
         new = _resolve_category(request.POST.get(f"cat_new_{old}"))
         products = list(MasterProduct.objects.filter(category=old).order_by("name"))
-        if not products:
+        registered = ProductCategory.objects.filter(name=old).first()
+        if not products and registered is None:
             messages.warning(request, f"'{old}' has no items to rename.")
         elif not new:
             messages.error(request, "Enter the new category name.")
@@ -1699,6 +1821,15 @@ class ShopPricingView(OwnerRequiredMixin, View):
                         product.save(update_fields=["category"])
                 except IntegrityError:
                     clashes += 1
+                else:
+                    changed += 1
+            if registered is not None:
+                try:
+                    with transaction.atomic():
+                        registered.name = new
+                        registered.save(update_fields=["name"])
+                except IntegrityError:
+                    registered.delete()
                 else:
                     changed += 1
             label = new if new else "Uncategorised"
@@ -1718,6 +1849,7 @@ class ShopPricingView(OwnerRequiredMixin, View):
         """Remove a category, moving its items onto the chosen target."""
         target = _resolve_category(request.POST.get(f"cat_move_{old}"))
         products = list(MasterProduct.objects.filter(category=old).order_by("name"))
+        registered = ProductCategory.objects.filter(name=old).first()
         changed = 0
         clashes = 0
         for product in products:
@@ -1729,24 +1861,28 @@ class ShopPricingView(OwnerRequiredMixin, View):
                 clashes += 1
             else:
                 changed += 1
+        if registered is not None:
+            registered.delete()
         label = target if target else "Uncategorised"
         if changed:
             messages.success(
                 request,
                 f"Deleted '{old}': moved {changed} item(s) to '{label}'.",
             )
+        elif registered is not None:
+            messages.success(request, f"Deleted category '{old}'.")
         if clashes:
             messages.warning(
                 request,
                 f"{clashes} item(s) stayed on '{old}': a product with the same "
                 f"name already exists in '{label}'.",
             )
-        if not products:
+        if not products and registered is None:
             messages.warning(request, f"'{old}' has no items.")
         return redirect(self._redirect_url(shop))
 
     def _edit_master(self, request, pk, shop):
-        """Save one item's name and category from its row's edit button."""
+        """Save one item's name/category/pricing from its row's edit button."""
         product = MasterProduct.objects.filter(pk=pk).first()
         if product is None:
             messages.error(request, "That item no longer exists.")
@@ -1754,30 +1890,52 @@ class ShopPricingView(OwnerRequiredMixin, View):
 
         name = (request.POST.get(f"master-{pk}-name") or "").strip()
         category = _resolve_category(request.POST.get(f"master-{pk}-category"))
+        cost = ShopPricingForm.to_decimal(request.POST.get(f"master-{pk}-cost_price"))
+        sell = ShopPricingForm.to_decimal(request.POST.get(f"master-{pk}-selling_price"))
         if not name:
             messages.error(request, f"Product #{pk}: name cannot be empty.")
             return redirect(self._redirect_url(shop))
-        if name == product.name and category == product.category:
-            messages.warning(request, f"'{name}' was not changed.")
-            return redirect(self._redirect_url(shop))
 
         label = product.name
-        product.name = name
-        product.category = category
-        try:
-            product.save(update_fields=["name", "category"])
-        except IntegrityError:
-            messages.error(
-                request,
-                f"Could not save '{label}' as '{name}': a product with the "
-                "same name already exists in that category.",
-            )
+        changed = False
+        if name != product.name or category != product.category:
+            product.name = name
+            product.category = category
+            try:
+                product.save(update_fields=["name", "category"])
+                changed = True
+            except IntegrityError:
+                messages.error(
+                    request,
+                    f"Could not save '{label}' as '{name}': a product with the "
+                    "same name already exists in that category.",
+                )
+                return redirect(self._redirect_url(shop))
+
+        cards = ShopProduct.objects.filter(product=product)
+        if shop is not None:
+            cards = cards.filter(shop=shop)
+        for card in cards:
+            card_changed = False
+            if cost is not None and cost >= Decimal("0.00"):
+                new_cost = cost.quantize(Decimal("0.01"))
+                if card.cost_price != new_cost:
+                    card.cost_price = new_cost
+                    card_changed = True
+            if sell is not None and sell >= Decimal("0.00"):
+                new_sell = sell.quantize(Decimal("0.01"))
+                if card.selling_price != new_sell:
+                    card.selling_price = new_sell
+                    card_changed = True
+            if card_changed:
+                card.save(update_fields=["cost_price", "selling_price"])
+                changed = True
+
+        if changed:
+            scope = shop.name if shop is not None else "all shops"
+            messages.success(request, f"Saved '{label}' ({scope}).")
         else:
-            messages.success(
-                request,
-                f"Saved '{label}' as '{name}'"
-                f"{f' in {category}' if category else ' without a category'}.",
-            )
+            messages.warning(request, f"'{name}' was not changed.")
         return redirect(self._redirect_url(shop))
 
     def post(self, request, *args, **kwargs):
@@ -1786,20 +1944,26 @@ class ShopPricingView(OwnerRequiredMixin, View):
         action = (request.POST.get("action") or "").strip()
 
         if action == "sync_catalogue":
-            created = sum(
-                _ensure_shop_cards(target_shop) for target_shop in Shop.objects.all()
-            )
-            if created:
+            created = reactivated = 0
+            for target_shop in Shop.objects.all():
+                made, switched_on = _repair_catalogue(target_shop)
+                created += made
+                reactivated += switched_on
+            if created or reactivated:
                 messages.success(
                     request,
-                    f"Added {created} missing price card(s), so every item now "
-                    "appears on its shop's sheets. Set the prices that are 0.00.",
+                    f"Fixed {created + reactivated} card(s): {created} created and "
+                    f"{reactivated} switched back on, so every item appears on its "
+                    "shop's sheets. Set the prices that are 0.00.",
                 )
             else:
                 messages.success(
                     request, "Every shop already has a card for every item."
                 )
             return redirect(self._redirect_url(shop))
+
+        if action == "add_category":
+            return self._add_category(request, shop)
 
         kind, _, value = action.partition(":")
         if kind == "restore_product" and value.isdigit():
@@ -1845,33 +2009,44 @@ class ShopPricingView(OwnerRequiredMixin, View):
                 messages.error(request, "Enter a name for the new category.")
                 new_name = ""
         new_category = _resolve_category(new_category)
+        new_cost = ShopPricingForm.to_decimal(request.POST.get("new_product_cost_price"))
+        new_sell = ShopPricingForm.to_decimal(request.POST.get("new_product_selling_price"))
+        if new_cost is None or new_cost < Decimal("0.00"):
+            new_cost = Decimal("0.00")
+        if new_sell is None or new_sell < Decimal("0.00"):
+            new_sell = Decimal("0.00")
+        new_cost = new_cost.quantize(Decimal("0.01"))
+        new_sell = new_sell.quantize(Decimal("0.01"))
         if new_name:
             try:
                 with transaction.atomic():
                     product = MasterProduct.objects.create(
                         name=new_name, category=new_category, is_manual=True
                     )
-                    ShopProduct.objects.bulk_create([
-                        ShopProduct(
-                            shop=shop,
-                            product=product,
-                            cost_price=Decimal("0.00"),
-                            selling_price=Decimal("0.00"),
-                            is_active=True,
+                    cards = []
+                    for target_shop in Shop.objects.all():
+                        use_prices = shop is None or target_shop.pk == shop.pk
+                        cards.append(
+                            ShopProduct(
+                                shop=target_shop,
+                                product=product,
+                                cost_price=new_cost if use_prices else Decimal("0.00"),
+                                selling_price=new_sell if use_prices else Decimal("0.00"),
+                                is_active=True,
+                            )
                         )
-                        for shop in Shop.objects.all()
-                    ])
-                messages.success(
-                    request,
-                    f"Added product '{new_name}' to every shop's sheet. Set its prices on each shop card.",
-                )
+                    ShopProduct.objects.bulk_create(cards)
+                if shop is None:
+                    messages.success(request, f"Added '{new_name}' with prices for all shops.")
+                else:
+                    messages.success(request, f"Added '{new_name}' and set its prices for {shop.name} (other shops set to 0.00).")
                 product_updates += 1
             except Exception:
                 messages.error(
                     request,
                     f"Could not add '{new_name}' (maybe a duplicate name+category).",
                 )
-        # Rename / change description of existing items
+        # Rename / change description / pricing of existing items
         for mp in MasterProduct.objects.all():
             prefix = f"master-{mp.pk}-"
             name_raw = request.POST.get(prefix + "name")
@@ -1879,21 +2054,49 @@ class ShopPricingView(OwnerRequiredMixin, View):
                 continue
             name_raw = name_raw.strip()
             cat_raw = _resolve_category(request.POST.get(prefix + "category"))
+            cost_raw = request.POST.get(prefix + "cost_price")
+            sell_raw = request.POST.get(prefix + "selling_price")
             if not name_raw:
                 messages.error(request, f"Product #{mp.pk}: name cannot be empty.")
                 continue
-            if name_raw == mp.name and cat_raw == mp.category:
-                continue
-            try:
-                mp.name = name_raw
-                mp.category = cat_raw
-                mp.save(update_fields=["name", "category"])
+            changed = False
+            if name_raw != mp.name or cat_raw != mp.category:
+                try:
+                    mp.name = name_raw
+                    mp.category = cat_raw
+                    mp.save(update_fields=["name", "category"])
+                    changed = True
+                except Exception:
+                    messages.error(
+                        request,
+                        f"Could not update '{mp.name}' (maybe a duplicate name+category).",
+                    )
+                    continue
+
+            # Update pricing on the scoped shop (or all shops when none selected)
+            if cost_raw is not None or sell_raw is not None:
+                cost = ShopPricingForm.to_decimal(cost_raw)
+                sell = ShopPricingForm.to_decimal(sell_raw)
+                cards = ShopProduct.objects.filter(product=mp)
+                if shop is not None:
+                    cards = cards.filter(shop=shop)
+                for card in cards:
+                    card_changed = False
+                    if cost is not None and cost >= Decimal("0.00"):
+                        new_cost = cost.quantize(Decimal("0.01"))
+                        if card.cost_price != new_cost:
+                            card.cost_price = new_cost
+                            card_changed = True
+                    if sell is not None and sell >= Decimal("0.00"):
+                        new_sell = sell.quantize(Decimal("0.01"))
+                        if card.selling_price != new_sell:
+                            card.selling_price = new_sell
+                            card_changed = True
+                    if card_changed:
+                        card.save(update_fields=["cost_price", "selling_price"])
+                        changed = True
+            if changed:
                 product_updates += 1
-            except Exception:
-                messages.error(
-                    request,
-                    f"Could not update '{mp.name}' (maybe a duplicate name+category).",
-                )
         if product_updates:
             messages.success(request, f"Saved {product_updates} product change(s).")
 
@@ -3414,3 +3617,94 @@ self.addEventListener('fetch', (event) => {
 });
 """
     return HttpResponse(js.strip(), content_type="application/javascript")
+class StockAlertsView(OwnerRequiredMixin, TemplateView):
+    template_name = "tracker/stock_alerts.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["alerts"] = _opening_stock_alerts(limit=200)
+        context["pending_sheet_requests"] = SheetEditRequest.objects.select_related(
+            "shop", "requested_by", "previous_recorded_by"
+        ).filter(status=SheetEditRequest.Status.PENDING)
+        context["recent_sheet_requests"] = SheetEditRequest.objects.select_related(
+            "shop", "requested_by", "previous_recorded_by", "reviewed_by"
+        ).exclude(status=SheetEditRequest.Status.PENDING)[:30]
+        return context
+
+
+class DismissStockAlertView(OwnerRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        try:
+            DismissedStockAlert.objects.get_or_create(
+                shop_id=int(request.POST.get("shop_id")),
+                product_id=int(request.POST.get("product_id")),
+                sale_date=request.POST.get("sale_date"),
+                previous_date=request.POST.get("previous_date"),
+                opening_stock=Decimal(str(request.POST.get("opening_stock")).strip()),
+                previous_closing_stock=Decimal(str(request.POST.get("previous_closing_stock")).strip()),
+                defaults={"dismissed_by": request.user},
+            )
+            messages.success(request, "Alert dismissed.")
+        except Exception:
+            messages.error(request, "Could not dismiss that alert.")
+        return redirect(request.POST.get("next") or reverse("stock_alerts"))
+
+
+class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
+    def post(self, request, pk, decision, *args, **kwargs):
+        req_obj = get_object_or_404(SheetEditRequest.objects.select_related("shop", "requested_by"), pk=pk)
+        if req_obj.status != SheetEditRequest.Status.PENDING:
+            messages.warning(request, "That request was already reviewed.")
+            return redirect("stock_alerts")
+        if decision == "approve":
+            payload = req_obj.payload or {}
+            post = QueryDict("", mutable=True)
+            for k, vals in (payload.get("post") or {}).items():
+                for v in vals:
+                    post.appendlist(k, v)
+            day = req_obj.sale_date
+            form = DailySalesSheetForm(post, shop=req_obj.shop, openings=_daily_sheet_openings(req_obj.shop, day), day=day)
+            cash_form = ShopDailyCashForm(post)
+            if not form.is_valid() or not cash_form.is_valid():
+                messages.error(request, "Could not apply the requested edit (data is no longer valid).")
+                return redirect("stock_alerts")
+            form.save(recorder=req_obj.requested_by)
+            cash_obj, _ = ShopDailyCash.objects.get_or_create(
+                shop=req_obj.shop, cash_date=day, defaults={"recorded_by": req_obj.requested_by}
+            )
+            cash_data = cash_form.cleaned_data
+            cash_obj.mpesa = cash_data.get("mpesa") or Decimal("0.00")
+            cash_obj.bill_out = cash_data.get("bill_out") or Decimal("0.00")
+            cash_obj.bill_paid = cash_data.get("bill_paid") or Decimal("0.00")
+            cash_obj.recorded_by = req_obj.requested_by
+            cash_obj.save()
+            # apply expenses if present
+            descriptions = post.getlist("expense_description")
+            amounts = post.getlist("expense_amount")
+            expense_items = []
+            for index in range(max(len(descriptions), len(amounts))):
+                description = (descriptions[index] if index < len(descriptions) else "").strip()
+                raw_amount = amounts[index] if index < len(amounts) else ""
+                if not description and not str(raw_amount).strip():
+                    continue
+                amount, err = _parse_money_input(raw_amount, f"Expense {index + 1}")
+                if not err:
+                    expense_items.append((description or "Expense", amount))
+            if post.getlist("expense_description") or post.getlist("expense_amount") or post.get("expenses") is not None:
+                ShopExpense.objects.filter(shop=req_obj.shop, expense_date=day).delete()
+                ShopExpense.objects.bulk_create([
+                    ShopExpense(shop=req_obj.shop, expense_date=day, description=desc, amount=amt, recorded_by=req_obj.requested_by)
+                    for desc, amt in expense_items
+                ])
+            req_obj.status = SheetEditRequest.Status.APPROVED
+            req_obj.reviewed_by = request.user
+            req_obj.reviewed_at = timezone.now()
+            req_obj.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            messages.success(request, f"Approved edit for {req_obj.shop.name} ({req_obj.sale_date}).")
+        else:
+            req_obj.status = SheetEditRequest.Status.REJECTED
+            req_obj.reviewed_by = request.user
+            req_obj.reviewed_at = timezone.now()
+            req_obj.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            messages.success(request, "Request rejected.")
+        return redirect("stock_alerts")
