@@ -666,7 +666,10 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             units=Sum("units_sold"),
             revenue=Sum("total_revenue"),
         )
-        context["total_profit"] = _money(overall["profit"])
+        total_expenses = _money(
+            ShopExpense.objects.aggregate(amount=Sum("amount"))["amount"]
+        )
+        context["total_profit"] = (_money(overall["profit"]) - total_expenses).quantize(Decimal("0.01"))
         context["total_units"] = _money(overall["units"])
         context["total_revenue"] = _money(overall["revenue"])
 
@@ -678,11 +681,21 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
                 profit=Sum("profit"), units=Sum("units_sold"), revenue=Sum("total_revenue")
             )
         }
+        expense_totals = {
+            row["shop_id"]: _money(row["amount"])
+            for row in ShopExpense.objects.values("shop_id").annotate(amount=Sum("amount"))
+        }
         today_per_shop = {
             row["shop"]: _money(row["profit"])
             for row in sales.filter(sale_date=today)
             .values("shop")
             .annotate(profit=Sum("profit"))
+        }
+        today_expenses = {
+            row["shop_id"]: _money(row["amount"])
+            for row in ShopExpense.objects.filter(expense_date=today)
+            .values("shop_id")
+            .annotate(amount=Sum("amount"))
         }
         week_per_shop = {
             row["shop"]: _money(row["profit"])
@@ -690,17 +703,26 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             .values("shop")
             .annotate(profit=Sum("profit"))
         }
+        week_expenses = {
+            row["shop_id"]: _money(row["amount"])
+            for row in ShopExpense.objects.filter(expense_date__gte=window_start)
+            .values("shop_id")
+            .annotate(amount=Sum("amount"))
+        }
         shop_rows = []
         for shop in shops:
             row = per_shop.get(shop.pk, {})
+            gross_profit = _money(row.get("profit"))
+            today_profit = (today_per_shop.get(shop.pk, Decimal("0.00")) - today_expenses.get(shop.pk, Decimal("0.00"))).quantize(Decimal("0.01"))
+            week_profit = (week_per_shop.get(shop.pk, Decimal("0.00")) - week_expenses.get(shop.pk, Decimal("0.00"))).quantize(Decimal("0.01"))
             shop_rows.append(
                 {
                     "shop": shop,
-                    "profit": _money(row.get("profit")),
+                    "profit": (gross_profit - expense_totals.get(shop.pk, Decimal("0.00"))).quantize(Decimal("0.01")),
                     "units": _money(row.get("units")),
                     "revenue": _money(row.get("revenue")),
-                    "today_profit": today_per_shop.get(shop.pk, Decimal("0.00")),
-                    "week_profit": week_per_shop.get(shop.pk, Decimal("0.00")),
+                    "today_profit": today_profit,
+                    "week_profit": week_profit,
                 }
             )
         shop_rows.sort(key=lambda r: r["profit"], reverse=True)
@@ -716,6 +738,9 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         trend_map = {}
         for row in trend:
             trend_map.setdefault(row["sale_date"], {})[row["shop"]] = _money(row["profit"])
+        for row in ShopExpense.objects.filter(expense_date__gte=window_start).values("expense_date", "shop_id").annotate(amount=Sum("amount")):
+            day_map = trend_map.setdefault(row["expense_date"], {})
+            day_map[row["shop_id"]] = (_money(day_map.get(row["shop_id"])) - _money(row["amount"])).quantize(Decimal("0.01"))
 
         trend_rows = []
         for day in days:
@@ -787,7 +812,10 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
 
         # --- Chart payloads, rendered by Chart.js in the template ---
         week = sales.filter(sale_date__gte=window_start).aggregate(profit=Sum("profit"))
-        context["week_profit"] = _money(week["profit"])
+        week_expense_total = _money(
+            ShopExpense.objects.filter(expense_date__gte=window_start).aggregate(amount=Sum("amount"))["amount"]
+        )
+        context["week_profit"] = (_money(week["profit"]) - week_expense_total).quantize(Decimal("0.01"))
 
         chart_start = today - timedelta(days=OWNER_CHART_DAYS - 1)
         chart_days = [chart_start + timedelta(days=i) for i in range(OWNER_CHART_DAYS)]
@@ -799,6 +827,9 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             trend_map.setdefault(row["sale_date"], {})[row["shop"]] = _money(
                 row["profit"]
             )
+        for row in ShopExpense.objects.filter(expense_date__gte=chart_start).values("expense_date", "shop_id").annotate(amount=Sum("amount")):
+            day_map = trend_map.setdefault(row["expense_date"], {})
+            day_map[row["shop_id"]] = (_money(day_map.get(row["shop_id"])) - _money(row["amount"])).quantize(Decimal("0.01"))
 
         top_products = (
             sales.values("product__name", "product__category")

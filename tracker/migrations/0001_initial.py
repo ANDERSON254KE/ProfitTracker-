@@ -55,7 +55,6 @@ BOOTSTRAP_SHOPS = [
     ("Empire Shop", "Empire Shopping Centre, Nairobi"),
     ("Emirates", "Emirates Mall, Nairobi"),
     ("Small City", "Small City, Nairobi"),
-    ("Chambers Point", "Chambers Point, Nairobi"),
 ]
 
 #: Where legacy sales with no recognisable shop are filed.
