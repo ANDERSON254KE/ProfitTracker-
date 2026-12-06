@@ -24,7 +24,7 @@ from django.contrib.auth.views import LoginView as AuthLoginView
 from django.contrib.auth.views import LogoutView as AuthLogoutView
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import F, ProtectedError, Q, Sum
+from django.db.models import F, Max, ProtectedError, Q, Sum
 from django.http import HttpResponse, JsonResponse, QueryDict, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
