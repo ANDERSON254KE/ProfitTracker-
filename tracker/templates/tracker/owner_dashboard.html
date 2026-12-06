@@ -33,7 +33,7 @@
         </div>
         {% if latest_day_label %}<span class="text-xs font-medium text-slate-500">Latest date: {{ latest_day_label|date:"D d M Y" }}</span>{% endif %}
     </div>
-    <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+    <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div class="rounded-lg bg-slate-50 p-3">
             <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total sales</p>
             <p class="mt-1 text-lg font-bold text-slate-900">{{ latest_day_totals.sales|ksh }}</p>
@@ -54,6 +54,10 @@
             <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total profit</p>
             <p class="mt-1 text-lg font-bold {% if latest_day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ latest_day_totals.profit|ksh }}</p>
         </div>
+        <div class="rounded-lg bg-indigo-50 p-3">
+            <p class="text-[10px] font-semibold uppercase tracking-wide text-indigo-500">Balance carried forward</p>
+            <p class="mt-1 text-lg font-bold {% if latest_day_totals.balance < 0 %}text-rose-600{% else %}text-indigo-700{% endif %}">{{ latest_day_totals.balance|ksh }}</p>
+        </div>
     </div>
     <div class="mt-4 overflow-x-auto">
         <table class="min-w-full divide-y divide-slate-200 text-sm">
@@ -66,6 +70,7 @@
                     <th class="px-3 py-2 text-right font-semibold">Cash</th>
                     <th class="px-3 py-2 text-right font-semibold">Expenses</th>
                     <th class="px-3 py-2 text-right font-semibold">Profit</th>
+                    <th class="px-3 py-2 text-right font-semibold">Balance c/f</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
@@ -78,9 +83,10 @@
                     <td class="px-3 py-2 text-right tabular-nums">{{ row.cash|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums text-rose-600">{{ row.expenses|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums font-medium {% if row.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ row.profit|ksh }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums font-medium {% if row.balance < 0 %}text-rose-600{% else %}text-indigo-700{% endif %}">{{ row.balance|ksh }}</td>
                 </tr>
                 {% empty %}
-                <tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No sales recorded yet.</td></tr>
+                <tr><td colspan="8" class="px-3 py-4 text-center text-slate-500">No sales recorded yet.</td></tr>
                 {% endfor %}
             </tbody>
         </table>

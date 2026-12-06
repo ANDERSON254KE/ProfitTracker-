@@ -746,6 +746,7 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             "expenses": Decimal("0.00"),
             "mpesa": Decimal("0.00"),
             "cash": Decimal("0.00"),
+            "balance": Decimal("0.00"),
         }
         for shop in shops:
             latest = latest_by_shop.get(shop.pk)
@@ -760,7 +761,8 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             mpesa = _money(cash_row.mpesa) if cash_row else Decimal("0.00")
             bill_out = _money(cash_row.bill_out) if cash_row else Decimal("0.00")
             bill_paid = _money(cash_row.bill_paid) if cash_row else Decimal("0.00")
-            cash = (revenue - mpesa - bill_out + bill_paid - expenses).quantize(Decimal("0.01"))
+            cash = (revenue - mpesa).quantize(Decimal("0.01"))
+            balance = (cash + bill_paid - expenses - bill_out).quantize(Decimal("0.01"))
             latest_rows.append(
                 {
                     "shop": shop,
@@ -770,6 +772,7 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
                     "expenses": expenses,
                     "mpesa": mpesa,
                     "cash": cash,
+                    "balance": balance,
                 }
             )
             snapshot_totals["sales"] += revenue
@@ -777,6 +780,7 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             snapshot_totals["expenses"] += expenses
             snapshot_totals["mpesa"] += mpesa
             snapshot_totals["cash"] += cash
+            snapshot_totals["balance"] += balance
         context["latest_day_rows"] = latest_rows
         context["latest_day_totals"] = snapshot_totals
         context["latest_day_label"] = max((r["date"] for r in latest_rows), default=None)
@@ -3622,7 +3626,13 @@ class StockAlertsView(OwnerRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["alerts"] = _opening_stock_alerts(limit=200)
+        alerts = _opening_stock_alerts(limit=500)
+        grouped = {}
+        for alert in alerts:
+            shop = alert["shop"]
+            grouped.setdefault(shop.pk, {"shop": shop, "alerts": []})["alerts"].append(alert)
+        context["alert_groups"] = sorted(grouped.values(), key=lambda g: g["shop"].name.lower())
+        context["alert_count"] = len(alerts)
         context["pending_sheet_requests"] = SheetEditRequest.objects.select_related(
             "shop", "requested_by", "previous_recorded_by"
         ).filter(status=SheetEditRequest.Status.PENDING)
