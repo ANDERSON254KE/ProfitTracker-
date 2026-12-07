@@ -83,47 +83,33 @@
         {% endif %}
     </div>
 
-    <style>
-        @media (max-width: 639px) {
-            .detail-sheet-table, .detail-sheet-table tbody, .detail-sheet-table tr, .detail-sheet-table td { display: block; width: 100%; }
-            .detail-sheet-table thead { display: none; }
-            .detail-sheet-table tbody tr { border: 1px solid #e2e8f0; border-radius: 0.5rem; margin: 0.45rem 0.75rem; padding: 0.3rem 0.55rem; background: #fff; }
-            .detail-sheet-table td { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; padding: 0.15rem 0 !important; border: 0; text-align: right; font-size: 0.8125rem; line-height: 1.2rem; }
-            .detail-sheet-table td::before { content: attr(data-label); color: #64748b; font-size: 0.7rem; font-weight: 600; text-align: left; }
-            .detail-sheet-table td.sheet-product { display: block; padding-bottom: 0.2rem !important; margin-bottom: 0.15rem; border-bottom: 1px solid #f1f5f9; text-align: left; font-size: 0.9rem; }
-            .detail-sheet-table td.sheet-product::before { display: none; }
-            .detail-sheet-table tfoot tr { border: 1px solid #cbd5e1; background: #f8fafc; }
-            .detail-sheet-table tfoot td[colspan] { display: block; text-align: left; padding-bottom: 0.2rem !important; margin-bottom: 0.15rem; border-bottom: 1px solid #e2e8f0; }
-            .detail-sheet-table tfoot td[colspan]::before { display: none; }
-        }
-    </style>
     <div class="overflow-x-auto">
-        <table class="detail-sheet-table min-w-full divide-y divide-slate-200 text-sm">
-            <thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+        <table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+            <thead class="bg-slate-50 text-[10px] sm:text-[11px] uppercase tracking-wide text-slate-500">
                 <tr>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-left font-semibold">Product</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-left font-semibold">Category</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Opening</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Added</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Total</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Closing</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Units sold</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Amount</th>
-                    <th class="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Profit</th>
+                    <th class="sticky left-0 z-10 bg-slate-50 px-2 py-1.5 sm:px-3 sm:py-2 text-left font-semibold">Product</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-left font-semibold">Category</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Opening</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Added</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Total</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Closing</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Units sold</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Amount</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Profit</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
                 {% for sale in day_sales %}
                 <tr class="hover:bg-slate-50">
-                    <td class="sheet-product px-2 py-1 sm:px-3 sm:py-1.5 font-medium text-slate-900" data-label="Product">{{ sale.product.name }}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-xs text-slate-500" data-label="Category">{{ sale.product.category|default:"?" }}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700" data-label="Opening">{% if sale.opening_stock != None %}{{ sale.opening_stock|units }}{% else %}?{% endif %}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700" data-label="Added">{% if sale.additional_stock != None %}{{ sale.additional_stock|units }}{% else %}?{% endif %}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700" data-label="Total">{% if sale.total_stock != None %}{{ sale.total_stock|units }}{% else %}?{% endif %}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700" data-label="Closing">{% if sale.closing_stock != None %}{{ sale.closing_stock|units }}{% else %}?{% endif %}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right font-semibold tabular-nums text-slate-900" data-label="Units sold">{{ sale.units_sold|units }}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700" data-label="Amount">{{ sale.total_revenue|ksh }}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right font-semibold tabular-nums {% if sale.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}" data-label="Profit">{{ sale.profit|ksh }}</td>
+                    <td class="sticky left-0 z-10 bg-white px-2 py-1 sm:px-3 sm:py-1.5 font-medium text-slate-900 whitespace-nowrap">{{ sale.product.name }}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-[11px] text-slate-500 whitespace-nowrap">{{ sale.product.category|default:"?" }}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700">{% if sale.opening_stock != None %}{{ sale.opening_stock|units }}{% else %}?{% endif %}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700">{% if sale.additional_stock != None %}{{ sale.additional_stock|units }}{% else %}?{% endif %}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700">{% if sale.total_stock != None %}{{ sale.total_stock|units }}{% else %}?{% endif %}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700">{% if sale.closing_stock != None %}{{ sale.closing_stock|units }}{% else %}?{% endif %}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right font-semibold tabular-nums text-slate-900">{{ sale.units_sold|units }}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700 whitespace-nowrap">{{ sale.total_revenue|ksh }}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right font-semibold tabular-nums whitespace-nowrap {% if sale.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ sale.profit|ksh }}</td>
                 </tr>
                 {% empty %}
                 <tr>
@@ -131,12 +117,12 @@
                 </tr>
                 {% endfor %}
             </tbody>
-            <tfoot class="border-t border-slate-200 bg-slate-50 text-sm">
+            <tfoot class="border-t border-slate-200 bg-slate-50 text-xs sm:text-sm">
                 <tr>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 font-semibold text-slate-900" colspan="6">Day total</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right font-semibold text-slate-900" data-label="Units sold">{{ day_totals.units|units }}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right font-semibold text-slate-900" data-label="Amount">{{ day_totals.revenue|ksh }}</td>
-                    <td class="px-2 py-1 sm:px-3 sm:py-1.5 text-right font-bold {% if day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}" data-label="Profit">{{ day_totals.profit|ksh }}</td>
+                    <td class="sticky left-0 z-10 bg-slate-50 px-2 py-1.5 sm:px-3 sm:py-2 font-semibold text-slate-900" colspan="6">Day total</td>
+                    <td class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold text-slate-900">{{ day_totals.units|units }}</td>
+                    <td class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold text-slate-900 whitespace-nowrap">{{ day_totals.revenue|ksh }}</td>
+                    <td class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-bold whitespace-nowrap {% if day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ day_totals.profit|ksh }}</td>
                 </tr>
             </tfoot>
         </table>
