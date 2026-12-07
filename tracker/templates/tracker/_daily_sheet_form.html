@@ -22,9 +22,15 @@
         This shop has no active products yet. Ask the owner to add a product from the Common sheet first.
     </div>
 {% else %}
+{% if user.role == 'MANAGER' and not is_today %}
+    <div class="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
+        Managers can only record or edit today's sales. You can view previous days, but changes are locked.
+    </div>
+{% endif %}
 <form method="post" action="{% url 'daily_sales_sheet' %}" id="sales-sheet">
     {% csrf_token %}
     <input type="hidden" name="day" value="{{ day|date:'Y-m-d' }}">
+    <fieldset {% if user.role == 'MANAGER' and not is_today %}disabled{% endif %} class="min-w-0">
     <div class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm">
 
         {# Toolbar: search + one chip per size section #}
@@ -230,6 +236,7 @@
         sold units and the amount are worked out for you. New products appear immediately and are marked
         “needs pricing” until the owner sets their prices.
     </p>
+    </fieldset>
 </form>
 
 <script>

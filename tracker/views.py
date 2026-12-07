@@ -1109,6 +1109,9 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
     def post(self, request, *args, **kwargs):
         """Save every filled-in stock row, then show the day's running totals."""
         day = self._selected_day()
+        if request.user.is_manager() and not request.user.is_owner() and day != timezone.localdate():
+            messages.error(request, "Managers can only record or edit today's sales.")
+            return self._redirect_to_day(day)
         form = DailySalesSheetForm(
             request.POST,
             shop=self.shop,
@@ -3272,19 +3275,21 @@ class ShopDetailView(OwnerRequiredMixin, DetailView):
         today_row = sales.filter(sale_date=today).aggregate(
             profit=Sum("profit"), units=Sum("units_sold"), revenue=Sum("total_revenue")
         )
-        context["today_profit"] = _money(today_row["profit"])
+        context["today_profit"] = (_money(today_row["profit"]) - ShopExpense.total_for_day(shop, today)).quantize(Decimal("0.01"))
         context["today_units"] = _money(today_row["units"])
         context["today_revenue"] = _money(today_row["revenue"])
 
         week_row = sales.filter(sale_date__gte=week_start).aggregate(
             profit=Sum("profit"), units=Sum("units_sold"), revenue=Sum("total_revenue")
         )
-        context["week_profit"] = _money(week_row["profit"])
+        week_expenses = _money(ShopExpense.objects.filter(shop=shop, expense_date__gte=week_start).aggregate(amount=Sum("amount"))["amount"])
+        context["week_profit"] = (_money(week_row["profit"]) - week_expenses).quantize(Decimal("0.01"))
         context["week_units"] = _money(week_row["units"])
         context["week_revenue"] = _money(week_row["revenue"])
 
         day_rows, top_products, totals = _shop_report_data(shop)
-        context["total_profit"] = totals["profit"]
+        all_time_expenses = _money(ShopExpense.objects.filter(shop=shop).aggregate(amount=Sum("amount"))["amount"])
+        context["total_profit"] = (totals["profit"] - all_time_expenses).quantize(Decimal("0.01"))
         context["total_units"] = totals["units"]
         context["total_revenue"] = totals["revenue"]
         context["top_products"] = top_products
@@ -3603,7 +3608,7 @@ def pwa_manifest(request):
         "display": "standalone",
         "background_color": "#0f172a",
         "theme_color": "#4f46e5",
-        "orientation": "portrait-primary",
+        "orientation": "any",
         "icons": [
             {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
             {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
