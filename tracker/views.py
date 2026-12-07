@@ -3445,11 +3445,16 @@ class ShopDetailView(OwnerRequiredMixin, DetailView):
         cash = total_sales - mpesa
         context["cash_form"] = ShopDailyCashForm(instance=cash_record)
         context["today_expenses"] = day_expenses
+        selected_day_net_profit = (context["day_totals"]["profit"] - expense_today).quantize(Decimal("0.01"))
         context["daily_cards"] = {
             "sales": total_sales,
             "expenses": expense_today,
-            "profit": context["day_totals"]["profit"] - expense_today,
+            "profit": selected_day_net_profit,
         }
+        if selected_date == today:
+            context["today_profit"] = selected_day_net_profit
+            context["today_units"] = context["day_totals"]["units"]
+            context["today_revenue"] = total_sales
         context["cash_summary"] = {
             "total_sales": total_sales,
             "mpesa": mpesa,
