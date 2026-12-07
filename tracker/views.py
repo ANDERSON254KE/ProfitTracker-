@@ -1109,9 +1109,6 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
     def post(self, request, *args, **kwargs):
         """Save every filled-in stock row, then show the day's running totals."""
         day = self._selected_day()
-        if request.user.is_manager() and not request.user.is_owner() and day != timezone.localdate():
-            messages.error(request, "Managers can only record or edit today's sales.")
-            return self._redirect_to_day(day)
         form = DailySalesSheetForm(
             request.POST,
             shop=self.shop,
@@ -1146,28 +1143,33 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             if error:
                 expense_errors.append(error)
 
-        # Managers cannot overwrite another person's saved sheet without owner approval.
+        # Managers need owner approval to edit previous days, or to overwrite another manager's sheet.
         if request.user.is_manager() and not request.user.is_owner():
             existing = DailySale.objects.filter(shop=self.shop, sale_date=day, total_stock__isnull=False).select_related("recorded_by")
-            if existing.exists():
-                recorders = {s.recorded_by for s in existing if s.recorded_by_id}
-                if any((r is None) or (r.pk != request.user.pk) for r in recorders):
-                    if not form.is_valid() or not cash_form.is_valid() or expense_errors:
-                        context = build_daily_sheet_context(self.shop, day=day)
+            recorders = {s.recorded_by for s in existing if s.recorded_by_id}
+            prev_recorder = next((r for r in recorders if r and r.pk != request.user.pk), None)
+            needs_approval = day != timezone.localdate() or (
+                existing.exists() and any((r is None) or (r.pk != request.user.pk) for r in recorders)
+            )
+            if needs_approval:
+                if not form.is_valid() or not cash_form.is_valid() or expense_errors:
+                    context = build_daily_sheet_context(self.shop, day=day)
+                else:
+                    payload = {
+                        "post": {k: request.POST.getlist(k) for k in request.POST.keys() if k != "csrfmiddlewaretoken"},
+                    }
+                    SheetEditRequest.objects.create(
+                        shop=self.shop,
+                        sale_date=day,
+                        requested_by=request.user,
+                        previous_recorded_by=prev_recorder,
+                        payload=payload,
+                    )
+                    if day != timezone.localdate():
+                        messages.warning(request, "Previous-day edits need owner approval. Your request was sent to the owner.")
                     else:
-                        payload = {
-                            "post": {k: request.POST.getlist(k) for k in request.POST.keys() if k != "csrfmiddlewaretoken"},
-                        }
-                        prev = next((r for r in recorders if r and r.pk != request.user.pk), None)
-                        SheetEditRequest.objects.create(
-                            shop=self.shop,
-                            sale_date=day,
-                            requested_by=request.user,
-                            previous_recorded_by=prev,
-                            payload=payload,
-                        )
                         messages.warning(request, "This sheet was recorded by another manager. Your edit was sent to the owner for approval.")
-                        return self._redirect_to_day(day)
+                    return self._redirect_to_day(day)
 
         if not form.is_valid() or not cash_form.is_valid() or expense_errors:
             # Re-render with what the user typed so nothing has to be retyped.
@@ -3742,6 +3744,7 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
                     ShopExpense(shop=req_obj.shop, expense_date=day, description=desc, amount=amt, recorded_by=req_obj.requested_by)
                     for desc, amt in expense_items
                 ])
+            _save_shop_daily_profit(req_obj.shop, day, req_obj.requested_by, create=False)
             req_obj.status = SheetEditRequest.Status.APPROVED
             req_obj.reviewed_by = request.user
             req_obj.reviewed_at = timezone.now()
