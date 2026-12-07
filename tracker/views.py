@@ -3451,10 +3451,9 @@ class ShopDetailView(OwnerRequiredMixin, DetailView):
             "expenses": expense_today,
             "profit": selected_day_net_profit,
         }
-        if selected_date == today:
-            context["today_profit"] = selected_day_net_profit
-            context["today_units"] = context["day_totals"]["units"]
-            context["today_revenue"] = total_sales
+        context["today_profit"] = selected_day_net_profit
+        context["today_units"] = context["day_totals"]["units"]
+        context["today_revenue"] = total_sales
         context["cash_summary"] = {
             "total_sales": total_sales,
             "mpesa": mpesa,

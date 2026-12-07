@@ -33,7 +33,7 @@
 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
     <div class="flex items-center justify-between gap-4 rounded-lg border-l-4 border-emerald-500 bg-white px-6 py-3 shadow-sm">
         <div>
-            <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Today's Profit</p>
+            <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">{% if is_today %}Today's Profit{% else %}Profit ? {{ selected_date|date:"d M Y" }}{% endif %}</p>
             <p class="text-xl font-bold {% if today_profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
                 {{ today_profit|ksh }}
             </p>
