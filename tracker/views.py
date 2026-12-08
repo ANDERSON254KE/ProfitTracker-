@@ -58,6 +58,7 @@ from .models import (
     DailySale,
     DismissedStockAlert,
     MasterProduct,
+    OwnerNotification,
     ProductCategory,
     SheetEditRequest,
     Shop,
@@ -142,6 +143,20 @@ def _worker_directory():
             }
         )
     return rows, unassigned
+
+
+def _notify_owners(shop, actor, title, message="", url=""):
+    """Create an in-app notification for owners when a manager submits data."""
+    if shop is None or actor is None or not getattr(actor, "is_manager", lambda: False)():
+        return
+    OwnerNotification.objects.create(
+        shop=shop,
+        actor=actor,
+        kind="manager_submission",
+        title=title,
+        message=message,
+        url=url or "",
+    )
 
 
 def _save_shop_daily_profit(shop, day, user, create=True):
@@ -584,6 +599,7 @@ def build_daily_sheet_context(shop, day=None):
         "cash_mpesa": str(mpesa) if cash_record else "",
         "cash_bill_out": str(bill_out) if cash_record else "",
         "cash_bill_paid": str(bill_paid) if cash_record else "",
+        "cash_deposit_message": cash_record.deposit_message if cash_record else "",
         "cash_expenses": (
             format(expense_total.normalize(), "f") if expense_total else ""
         ),
@@ -798,6 +814,7 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
                     "mpesa": mpesa,
                     "cash": cash,
                     "balance": balance,
+                    "deposit_message": (cash_row.deposit_message if cash_row else "").strip(),
                 }
             )
             snapshot_totals["sales"] += revenue
@@ -1050,6 +1067,14 @@ class DailySaleCreateView(LoginRequiredMixin, ManagerShopAccessMixin, CreateView
         response = super().form_valid(form)
         sale = self.object
         _save_shop_daily_profit(self.shop, sale.sale_date, self.request.user, create=False)
+        actor_name = self.request.user.get_full_name() or self.request.user.username
+        _notify_owners(
+            self.shop,
+            self.request.user,
+            f"{self.shop.name}: sale recorded",
+            f"{actor_name} recorded {sale.units_sold} x {sale.product} for {sale.sale_date:%d %b %Y}.",
+            reverse("owner_dashboard"),
+        )
         messages.success(
             self.request,
             f"Recorded {sale.units_sold} x {sale.product} at {self.shop.name}.",
@@ -1216,6 +1241,7 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                             context["cash_balance"] = cash_now.quantize(Decimal("0.01"))
                     except (InvalidOperation, ValueError):
                         pass
+            context["cash_deposit_message"] = request.POST.get("deposit_message", "")
             context["form_errors"] = errors
             context["form_warnings"] = form.warnings
             return self.render_to_response(context, status=400)
@@ -1230,6 +1256,7 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                     "mpesa": cash_form.cleaned_data["mpesa"] or Decimal("0.00"),
                     "bill_out": cash_form.cleaned_data["bill_out"] or Decimal("0.00"),
                     "bill_paid": cash_form.cleaned_data["bill_paid"] or Decimal("0.00"),
+                    "deposit_message": (cash_form.cleaned_data.get("deposit_message") or "").strip(),
                     "recorded_by": request.user,
                 },
             )
@@ -1278,17 +1305,36 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
         for warning in form.warnings:
             messages.warning(request, warning)
 
+        actor_name = request.user.get_full_name() or request.user.username
         if not sales:
-            messages.warning(
-                request,
-                "Cash figures saved, but no product rows were entered. Fill in "
-                "additional stock and closing stock for the products that changed, "
-                "or leave a row blank.",
-            )
+            if (cash_form.cleaned_data.get("deposit_message") or "").strip() or raw_expenses is not None or expense_items or cash_form.has_changed():
+                _notify_owners(
+                    self.shop,
+                    request.user,
+                    f"{self.shop.name}: cash/deposit details submitted",
+                    f"{actor_name} submitted cash/deposit details for {day:%d %b %Y}.",
+                    reverse("owner_dashboard"),
+                )
+                messages.success(request, f"Saved cash/deposit details for {day:%A, %d %B %Y}.")
+            else:
+                messages.warning(
+                    request,
+                    "Cash figures saved, but no product rows were entered. Fill in "
+                    "additional stock and closing stock for the products that changed, "
+                    "or leave a row blank.",
+                )
             return self._redirect_to_day(day)
 
         units = sum((s.units_sold for s in sales), Decimal("0.00"))
         amount = sum((s.total_revenue for s in sales), Decimal("0.00"))
+        deposit_note = " Deposit message included." if (cash_form.cleaned_data.get("deposit_message") or "").strip() else ""
+        _notify_owners(
+            self.shop,
+            request.user,
+            f"{self.shop.name}: daily sheet submitted",
+            f"{actor_name} submitted {len(sales)} product(s) for {day:%d %b %Y} ({units.normalize():f} units, {CURRENCY} {amount:,.2f}).{deposit_note}",
+            reverse("owner_dashboard"),
+        )
         messages.success(
             request,
             f"Saved {len(sales)} product(s): {units.normalize():f} unit(s) sold, "
@@ -3702,6 +3748,28 @@ class DismissStockAlertView(OwnerRequiredMixin, View):
         return redirect(request.POST.get("next") or reverse("stock_alerts"))
 
 
+class OwnerNotificationsReadView(OwnerRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        OwnerNotification.objects.filter(is_read=False).update(is_read=True)
+        messages.success(request, "Notifications marked as read.")
+        return redirect(request.POST.get("next") or reverse("owner_dashboard"))
+
+
+class OwnerNotificationsCountView(OwnerRequiredMixin, View):
+    def get(self, request, *args, **kwargs):
+        qs = OwnerNotification.objects.filter(is_read=False).select_related("shop", "actor")
+        latest = qs.first()
+        return JsonResponse(
+            {
+                "unread": qs.count(),
+                "latest_id": latest.pk if latest else None,
+                "latest_title": latest.title if latest else "",
+                "latest_message": latest.message if latest else "",
+                "latest_url": latest.url if latest else "",
+            }
+        )
+
+
 class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
     def post(self, request, pk, decision, *args, **kwargs):
         req_obj = get_object_or_404(SheetEditRequest.objects.select_related("shop", "requested_by"), pk=pk)
@@ -3728,6 +3796,7 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
             cash_obj.mpesa = cash_data.get("mpesa") or Decimal("0.00")
             cash_obj.bill_out = cash_data.get("bill_out") or Decimal("0.00")
             cash_obj.bill_paid = cash_data.get("bill_paid") or Decimal("0.00")
+            cash_obj.deposit_message = (cash_data.get("deposit_message") or "").strip()
             cash_obj.recorded_by = req_obj.requested_by
             cash_obj.save()
             # apply expenses if present

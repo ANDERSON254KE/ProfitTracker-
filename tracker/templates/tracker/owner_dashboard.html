@@ -71,22 +71,30 @@
                     <th class="px-3 py-2 text-right font-semibold">Expenses</th>
                     <th class="px-3 py-2 text-right font-semibold">Profit</th>
                     <th class="px-3 py-2 text-right font-semibold">Balance c/f</th>
+                    <th class="px-3 py-2 text-left font-semibold">Deposit message</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
                 {% for row in latest_day_rows %}
-                <tr class="hover:bg-slate-50">
+                <tr class="hover:bg-slate-50 align-top">
                     <td class="px-3 py-2 font-medium text-slate-900">{{ row.shop.name }}</td>
-                    <td class="px-3 py-2 text-slate-600">{{ row.date|date:"D d M" }}</td>
+                    <td class="px-3 py-2 text-slate-600 whitespace-nowrap">{{ row.date|date:"D d M" }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ row.sales|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ row.mpesa|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ row.cash|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums text-rose-600">{{ row.expenses|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums font-medium {% if row.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ row.profit|ksh }}</td>
                     <td class="px-3 py-2 text-right tabular-nums font-medium {% if row.balance < 0 %}text-rose-600{% else %}text-indigo-700{% endif %}">{{ row.balance|ksh }}</td>
+                    <td class="px-3 py-2 text-xs text-slate-700 min-w-[16rem] whitespace-pre-wrap">
+                        {% if row.deposit_message %}
+                            {{ row.deposit_message }}
+                        {% else %}
+                            <span class="text-slate-400">—</span>
+                        {% endif %}
+                    </td>
                 </tr>
                 {% empty %}
-                <tr><td colspan="8" class="px-3 py-4 text-center text-slate-500">No sales recorded yet.</td></tr>
+                <tr><td colspan="9" class="px-3 py-4 text-center text-slate-500">No sales recorded yet.</td></tr>
                 {% endfor %}
             </tbody>
         </table>

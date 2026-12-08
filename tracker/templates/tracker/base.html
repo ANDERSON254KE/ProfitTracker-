@@ -141,9 +141,44 @@
 
             <div class="flex items-center gap-3">
                 {% if user.is_authenticated %}
+                    {% if user.role == 'OWNER' %}
+                    <div class="relative" id="owner-notif-wrap" data-unread="{{ owner_notification_unread_count|default:0 }}" data-count-url="{% url 'owner_notifications_count' %}">
+                        <button type="button" id="owner-notif-btn" aria-label="Notifications"
+                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700">
+                            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
+                            </svg>
+                            <span id="owner-notif-badge" class="{% if not owner_notification_unread_count %}hidden {% endif %}absolute -right-1 -top-1 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white">{{ owner_notification_unread_count|default:"" }}</span>
+                        </button>
+                        <div id="owner-notif-panel" class="absolute right-0 top-full z-50 mt-2 hidden w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800 shadow-xl">
+                            <div class="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
+                                <p class="text-sm font-semibold text-slate-900">Notifications</p>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" id="owner-notif-sound" class="text-xs font-medium text-slate-500 hover:text-slate-700">Enable sound</button>
+                                    <form method="post" action="{% url 'owner_notifications_read' %}">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button type="submit" class="text-xs font-medium text-indigo-600 hover:text-indigo-500">Mark read</button>
+                                    </form>
+                                </div>
+                            </div>
+                            <div class="max-h-80 overflow-y-auto">
+                                {% for n in owner_notifications_preview %}
+                                <a href="{{ n.url|default:'/owner/dashboard/' }}" class="block border-b border-slate-100 px-3 py-2.5 hover:bg-slate-50 last:border-b-0">
+                                    <p class="text-xs font-semibold text-slate-900">{{ n.title }}</p>
+                                    <p class="mt-0.5 text-xs text-slate-600">{{ n.message }}</p>
+                                    <p class="mt-1 text-[10px] text-slate-400">{{ n.created_at|date:"d M, H:i" }}{% if n.actor %} · {{ n.actor.get_full_name|default:n.actor.username }}{% endif %}</p>
+                                </a>
+                                {% empty %}
+                                <p class="px-3 py-4 text-sm text-slate-500">No new notifications.</p>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
                     <span class="hidden text-sm text-slate-300 sm:inline">
                         {{ user.get_full_name|default:user.username }}
-                        <span class="text-slate-500">·</span>
+                        <span class="text-slate-500">A�</span>
                         {{ user.get_role_display }}
                         {% if user.assigned_shop %} @ {{ user.assigned_shop.name }}{% endif %}
                     </span>
@@ -246,6 +281,97 @@
     if (button) button.addEventListener('click', dismiss);
     setTimeout(dismiss, 9000);
   });
+</script>
+<script>
+  (function () {
+    var btn = document.getElementById('owner-notif-btn');
+    var panel = document.getElementById('owner-notif-panel');
+    if (btn && panel) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        panel.classList.toggle('hidden');
+      });
+      document.addEventListener('click', function (e) {
+        if (!panel.classList.contains('hidden') && !panel.contains(e.target) && e.target !== btn) {
+          panel.classList.add('hidden');
+        }
+      });
+    }
+
+    var wrap = document.getElementById('owner-notif-wrap');
+    if (!wrap) return;
+    var badge = document.getElementById('owner-notif-badge');
+    var soundBtn = document.getElementById('owner-notif-sound');
+    var url = wrap.dataset.countUrl;
+    var key = 'owner_notif_last_unread';
+    var prefKey = 'owner_notif_device_enabled';
+    var current = parseInt(wrap.dataset.unread || '0', 10) || 0;
+    var lastStored = localStorage.getItem(key);
+    var last = lastStored === null ? current : (parseInt(lastStored, 10) || 0);
+    if (lastStored === null) localStorage.setItem(key, String(current));
+
+    function hasDeviceNotif() { return 'Notification' in window; }
+    function deviceEnabled() { return localStorage.getItem(prefKey) === '1' && hasDeviceNotif() && Notification.permission === 'granted'; }
+    function setSoundLabel() {
+      if (!soundBtn) return;
+      if (!hasDeviceNotif()) { soundBtn.textContent = 'Alerts unavailable'; return; }
+      if (deviceEnabled()) soundBtn.textContent = 'Alerts on';
+      else if (Notification.permission === 'denied') soundBtn.textContent = 'Alerts blocked';
+      else soundBtn.textContent = 'Enable alerts';
+    }
+    function updateBadge(n) {
+      if (!badge) return;
+      if (n > 0) { badge.textContent = String(n); badge.classList.remove('hidden'); badge.classList.add('inline-flex'); }
+      else { badge.textContent = ''; badge.classList.add('hidden'); badge.classList.remove('inline-flex'); }
+    }
+    function notifyDevice(title, body, link) {
+      if (!deviceEnabled()) return;
+      try {
+        var n = new Notification(title || 'New manager submission', {
+          body: body || 'A manager submitted data.',
+          icon: '/icon-192.png',
+          tag: 'owner-notif-' + Date.now()
+        });
+        n.onclick = function () { window.focus(); if (link) window.location.href = link; n.close(); };
+      } catch (e) {}
+    }
+    async function poll() {
+      try {
+        var res = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+        if (!res.ok) return;
+        var data = await res.json();
+        var n = parseInt(data.unread || 0, 10) || 0;
+        updateBadge(n);
+        if (n > last && deviceEnabled()) {
+          notifyDevice(data.latest_title, data.latest_message, data.latest_url || '/owner/dashboard/');
+        }
+        last = n;
+        localStorage.setItem(key, String(n));
+      } catch (e) {}
+    }
+
+    setSoundLabel();
+    if (soundBtn) {
+      soundBtn.addEventListener('click', async function () {
+        if (!hasDeviceNotif()) return;
+        try {
+          var perm = await Notification.requestPermission();
+          if (perm === 'granted') {
+            localStorage.setItem(prefKey, '1');
+            notifyDevice('Notifications enabled', 'You will get device alerts when managers submit data.', '/owner/dashboard/');
+          }
+        } catch (e) {}
+        setSoundLabel();
+      });
+    }
+    updateBadge(current);
+    if (current > last && deviceEnabled()) {
+      notifyDevice('New manager submission', 'You have new submitted data.', '/owner/dashboard/');
+    }
+    if (current !== last) { last = current; localStorage.setItem(key, String(current)); }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+    setInterval(poll, 20000);
+  })();
 </script>
 <script>
   (function () {

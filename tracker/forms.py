@@ -139,21 +139,34 @@ class ShopDailyCashForm(forms.ModelForm):
 
     class Meta:
         model = ShopDailyCash
-        fields = ["mpesa", "bill_out", "bill_paid"]
+        fields = ["mpesa", "bill_out", "bill_paid", "deposit_message"]
         widgets = {
-            name: forms.NumberInput(
+            "deposit_message": forms.Textarea(
                 attrs={
-                    "inputmode": "decimal",
-                    "step": "0.01",
-                    "min": "0",
+                    "rows": 3,
+                    "placeholder": "Paste the M-Pesa/bank deposit transaction message here",
                     "class": (
-                        "block w-full rounded-lg border border-slate-300 bg-white "
-                        "px-3 py-2 text-right text-sm tabular-nums shadow-sm "
-                        "focus:border-indigo-500 focus:ring-indigo-500"
+                        "block w-full rounded-md border border-zinc-200 bg-white "
+                        "px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 "
+                        "focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
                     ),
                 }
-            )
-            for name in ("mpesa", "bill_out", "bill_paid")
+            ),
+            **{
+                name: forms.NumberInput(
+                    attrs={
+                        "inputmode": "decimal",
+                        "step": "0.01",
+                        "min": "0",
+                        "class": (
+                            "block w-full rounded-lg border border-slate-300 bg-white "
+                            "px-3 py-2 text-right text-sm tabular-nums shadow-sm "
+                            "focus:border-indigo-500 focus:ring-indigo-500"
+                        ),
+                    }
+                )
+                for name in ("mpesa", "bill_out", "bill_paid")
+            },
         }
 
     def __init__(self, *args, **kwargs):
@@ -161,6 +174,7 @@ class ShopDailyCashForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for name in ("mpesa", "bill_out", "bill_paid"):
             self.fields[name].required = False
+        self.fields["deposit_message"].required = False
 
 
 class DailySalesSheetForm(forms.Form):

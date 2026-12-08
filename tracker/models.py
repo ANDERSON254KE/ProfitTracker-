@@ -502,6 +502,12 @@ class ShopDailyCash(models.Model):
         validators=MONEY_VALIDATORS,
         help_text="Money collected on earlier bills that day.",
     )
+    deposit_message = models.TextField(
+        "Deposit Transaction Message",
+        blank=True,
+        default="",
+        help_text="M-Pesa/bank transaction message for deposits made this day.",
+    )
     recorded_by = models.ForeignKey(
         CustomUser, on_delete=models.PROTECT, related_name="recorded_daily_cash"
     )
@@ -652,3 +658,25 @@ class SheetEditRequest(models.Model):
 
     def __str__(self) -> str:
         return f"{self.shop} {self.sale_date} {self.status}"
+
+
+class OwnerNotification(models.Model):
+    """An in-app notification for owners when managers submit shop data."""
+
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="owner_notifications")
+    actor = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="triggered_notifications"
+    )
+    kind = models.CharField(max_length=40, default="sheet_submitted")
+    title = models.CharField(max_length=200)
+    message = models.TextField(blank=True, default="")
+    url = models.CharField(max_length=300, blank=True, default="")
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["is_read", "-created_at"], name="owner_notif_read_idx")]
+
+    def __str__(self) -> str:
+        return self.title
