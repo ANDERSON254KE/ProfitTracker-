@@ -2218,6 +2218,54 @@ class DailySalesSheetTests(BaseDataTestCase):
         self.assertEqual(page.context["cash_cash"], Decimal("1900.00"))
         self.assertEqual(page.context["cash_balance"], Decimal("1850.00"))
 
+    def test_deposit_message_is_saved_on_its_own(self):
+        """The deposit note has its own submit and leaves the cash figures alone."""
+        self.client.force_login(self.fig_manager)
+        ShopDailyCash.objects.create(
+            shop=self.fig_tree,
+            cash_date=timezone.localdate(),
+            mpesa=Decimal("300.00"),
+            recorded_by=self.fig_manager,
+        )
+
+        response = self.client.post(
+            reverse("deposit_message_submit"),
+            {
+                "day": timezone.localdate().isoformat(),
+                "deposit_message": "QGH7 Confirmed. Ksh500.00 sent to Shop.",
+            },
+        )
+        self.assertRedirects(response, reverse(self.SHEET))
+
+        cash = ShopDailyCash.objects.get(
+            shop=self.fig_tree, cash_date=timezone.localdate()
+        )
+        self.assertEqual(
+            cash.deposit_message, "QGH7 Confirmed. Ksh500.00 sent to Shop."
+        )
+        self.assertEqual(cash.mpesa, Decimal("300.00"))
+
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("owner_dashboard"))
+        self.assertContains(page, "QGH7 Confirmed. Ksh500.00 sent to Shop.")
+
+    def test_saving_the_sheet_keeps_the_deposit_message(self):
+        """Re-submitting the daily sheet must not wipe the separate deposit note."""
+        ShopDailyCash.objects.create(
+            shop=self.fig_tree,
+            cash_date=timezone.localdate(),
+            deposit_message="Keep me",
+            recorded_by=self.fig_manager,
+        )
+        self.client.force_login(self.fig_manager)
+        payload = self.stock(self.gilbeys, additional="10", closing="6")
+        payload.update({"mpesa": "300", "bill_out": "100", "bill_paid": "50"})
+        self.client.post(reverse(self.SHEET), payload)
+
+        cash = ShopDailyCash.objects.get(shop=self.fig_tree)
+        self.assertEqual(cash.deposit_message, "Keep me")
+        self.assertEqual(cash.mpesa, Decimal("300.00"))
+
     def test_expenses_are_saved_and_included_in_the_balance(self):
         self.client.force_login(self.fig_manager)
         payload = self.stock(self.gilbeys, additional="10", closing="6")

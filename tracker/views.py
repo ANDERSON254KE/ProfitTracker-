@@ -74,6 +74,8 @@ from .price_list import price_list_order, price_list_rank
 OWNER_TREND_DAYS = 7
 #: Days spanned by the owner's dashboard profit-trend chart.
 OWNER_CHART_DAYS = 30
+#: Number of recent deposit messages shown on the owner's dashboard.
+OWNER_DEPOSIT_ROWS = 20
 #: Products listed in the owner's "top products" chart.
 OWNER_TOP_PRODUCTS = 10
 
@@ -826,6 +828,11 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         context["latest_day_rows"] = latest_rows
         context["latest_day_totals"] = snapshot_totals
         context["latest_day_label"] = max((r["date"] for r in latest_rows), default=None)
+        context["recent_deposits"] = list(
+            ShopDailyCash.objects.exclude(deposit_message="")
+            .select_related("shop", "recorded_by")
+            .order_by("-cash_date", "-updated_at")[:OWNER_DEPOSIT_ROWS]
+        )
 
         # --- Chart payloads, rendered by Chart.js in the template ---
         week = sales.filter(sale_date__gte=window_start).aggregate(profit=Sum("profit"))
@@ -1241,7 +1248,6 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                             context["cash_balance"] = cash_now.quantize(Decimal("0.01"))
                     except (InvalidOperation, ValueError):
                         pass
-            context["cash_deposit_message"] = request.POST.get("deposit_message", "")
             context["form_errors"] = errors
             context["form_warnings"] = form.warnings
             return self.render_to_response(context, status=400)
@@ -1256,7 +1262,6 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                     "mpesa": cash_form.cleaned_data["mpesa"] or Decimal("0.00"),
                     "bill_out": cash_form.cleaned_data["bill_out"] or Decimal("0.00"),
                     "bill_paid": cash_form.cleaned_data["bill_paid"] or Decimal("0.00"),
-                    "deposit_message": (cash_form.cleaned_data.get("deposit_message") or "").strip(),
                     "recorded_by": request.user,
                 },
             )
@@ -1307,15 +1312,15 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
 
         actor_name = request.user.get_full_name() or request.user.username
         if not sales:
-            if (cash_form.cleaned_data.get("deposit_message") or "").strip() or raw_expenses is not None or expense_items or cash_form.has_changed():
+            if raw_expenses is not None or expense_items or cash_form.has_changed():
                 _notify_owners(
                     self.shop,
                     request.user,
-                    f"{self.shop.name}: cash/deposit details submitted",
-                    f"{actor_name} submitted cash/deposit details for {day:%d %b %Y}.",
+                    f"{self.shop.name}: cash details submitted",
+                    f"{actor_name} submitted cash details for {day:%d %b %Y}.",
                     reverse("owner_dashboard"),
                 )
-                messages.success(request, f"Saved cash/deposit details for {day:%A, %d %B %Y}.")
+                messages.success(request, f"Saved cash details for {day:%A, %d %B %Y}.")
             else:
                 messages.warning(
                     request,
@@ -1327,12 +1332,11 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
 
         units = sum((s.units_sold for s in sales), Decimal("0.00"))
         amount = sum((s.total_revenue for s in sales), Decimal("0.00"))
-        deposit_note = " Deposit message included." if (cash_form.cleaned_data.get("deposit_message") or "").strip() else ""
         _notify_owners(
             self.shop,
             request.user,
             f"{self.shop.name}: daily sheet submitted",
-            f"{actor_name} submitted {len(sales)} product(s) for {day:%d %b %Y} ({units.normalize():f} units, {CURRENCY} {amount:,.2f}).{deposit_note}",
+            f"{actor_name} submitted {len(sales)} product(s) for {day:%d %b %Y} ({units.normalize():f} units, {CURRENCY} {amount:,.2f}).",
             reverse("owner_dashboard"),
         )
         messages.success(
@@ -1341,6 +1345,61 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             f"amount {CURRENCY} {amount:,.2f}.",
         )
         return self._redirect_to_day(day)
+
+
+class DepositMessageSubmitView(ManagerRequiredMixin, ManagerShopAccessMixin, View):
+    """Save the day's deposit transaction message on its own submit button.
+
+    The deposit note lives outside the daily sheet form so it can be saved on
+    its own, without re-submitting the whole day. It is stored on the same
+    :class:`~tracker.models.ShopDailyCash` record so the owner sees it on their
+    dashboard with the rest of the day's cash figures.
+    """
+
+    def post(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        day = _parse_date(request.POST.get("day")) or today
+        if day > today:
+            day = today
+        deposit_message = (request.POST.get("deposit_message") or "").strip()
+
+        cash_record = ShopDailyCash.objects.filter(
+            shop=self.shop, cash_date=day
+        ).first()
+        if cash_record is None:
+            ShopDailyCash.objects.create(
+                shop=self.shop,
+                cash_date=day,
+                deposit_message=deposit_message,
+                recorded_by=request.user,
+            )
+        else:
+            cash_record.deposit_message = deposit_message
+            cash_record.save(update_fields=["deposit_message", "updated_at"])
+
+        actor_name = request.user.get_full_name() or request.user.username
+        action = "submitted" if deposit_message else "cleared"
+        _notify_owners(
+            self.shop,
+            request.user,
+            f"{self.shop.name}: deposit message {action}",
+            f"{actor_name} {action} the deposit transaction message for {day:%d %b %Y}.",
+            reverse("owner_dashboard"),
+        )
+        if deposit_message:
+            messages.success(
+                request,
+                f"Deposit transaction message saved for {day:%A, %d %B %Y}.",
+            )
+        else:
+            messages.warning(request, "Deposit transaction message cleared.")
+
+        next_url = request.POST.get("next") or ""
+        if not next_url.startswith("/") or next_url.startswith("//"):
+            next_url = reverse("daily_sales_sheet")
+            if day != today:
+                next_url += f"?date={day.isoformat()}"
+        return redirect(next_url)
 
 
 class ShopProfitSheetView(OwnerRequiredMixin, ManagerShopAccessMixin, TemplateView):

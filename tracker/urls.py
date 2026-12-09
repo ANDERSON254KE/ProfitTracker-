@@ -67,6 +67,11 @@ urlpatterns = [
         name="daily_sales_sheet",
     ),
     path(
+        "manager/sheet/deposit/",
+        views.DepositMessageSubmitView.as_view(),
+        name="deposit_message_submit",
+    ),
+    path(
         "shops/<int:shop_pk>/profit-sheet/",
         views.ShopProfitSheetView.as_view(),
         name="shop_profit_sheet",

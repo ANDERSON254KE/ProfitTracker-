@@ -139,19 +139,8 @@ class ShopDailyCashForm(forms.ModelForm):
 
     class Meta:
         model = ShopDailyCash
-        fields = ["mpesa", "bill_out", "bill_paid", "deposit_message"]
+        fields = ["mpesa", "bill_out", "bill_paid"]
         widgets = {
-            "deposit_message": forms.Textarea(
-                attrs={
-                    "rows": 3,
-                    "placeholder": "Paste the M-Pesa/bank deposit transaction message here",
-                    "class": (
-                        "block w-full rounded-md border border-zinc-200 bg-white "
-                        "px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 "
-                        "focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
-                    ),
-                }
-            ),
             **{
                 name: forms.NumberInput(
                     attrs={
@@ -174,7 +163,6 @@ class ShopDailyCashForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for name in ("mpesa", "bill_out", "bill_paid"):
             self.fields[name].required = False
-        self.fields["deposit_message"].required = False
 
 
 class DailySalesSheetForm(forms.Form):
