@@ -29,6 +29,12 @@ CSRF_TRUSTED_ORIGINS = [
 CSRF_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_SAMESITE = 'Lax'
 
+# The app only stores a signed-in user id and a few flash messages. Keeping
+# that in a signed cookie removes the database read/write Django otherwise
+# does for the session on every page and during login. Signed cookies are
+# tamper-proof but readable, so never put secrets in the session.
+SESSION_ENGINE = 'django.contrib.sessions.backends.signed_cookies'
+
 if os.environ.get('VERCEL'):
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True

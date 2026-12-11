@@ -24,7 +24,7 @@ from django.contrib.auth.views import LoginView as AuthLoginView
 from django.contrib.auth.views import LogoutView as AuthLogoutView
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import F, Max, ProtectedError, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, ProtectedError, Q, Sum, Window
 from django.http import HttpResponse, JsonResponse, QueryDict, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -122,7 +122,7 @@ def _sync_shop_manager(shop):
         shop.save(update_fields=["manager"])
 
 
-def _worker_directory():
+def _worker_directory(shops=None):
     """Group managers by shop for the owner's profile area."""
     workers = (
         CustomUser.objects.filter(role=CustomUser.Role.MANAGER)
@@ -138,7 +138,7 @@ def _worker_directory():
             unassigned.append(worker)
 
     rows = []
-    for shop in Shop.objects.all():
+    for shop in shops if shops is not None else Shop.objects.all():
         shop_workers = grouped.get(shop.pk, [])
         active_count = sum(1 for worker in shop_workers if worker.is_active)
         rows.append(
@@ -224,6 +224,29 @@ def _csv_row(values):
 def _shop_sales(shop):
     """Return the DailySale queryset for one shop (used by both dashboards)."""
     return DailySale.objects.filter(shop=shop).select_related("product", "recorded_by")
+
+
+def _latest_sale_rows(filters):
+    """Return only the newest ``DailySale`` row per shop and product.
+
+    ``filters`` is applied to both the outer rows and the correlated "is there
+    a newer row?" check, so callers get the same semantics as loading the
+    history and keeping the first row with ``setdefault``. The database does
+    the reduction, which keeps old history out of Python on every page load.
+    """
+    queryset = DailySale.objects.filter(**filters)
+    newer = (
+        DailySale.objects.filter(**filters)
+        .filter(
+            shop_id=OuterRef("shop_id"),
+            product_id=OuterRef("product_id"),
+        )
+        .filter(
+            Q(sale_date__gt=OuterRef("sale_date"))
+            | Q(sale_date=OuterRef("sale_date"), pk__gt=OuterRef("pk"))
+        )
+    )
+    return queryset.filter(~Exists(newer))
 
 
 def _display_name(first_name, last_name, username) -> str:
@@ -452,14 +475,23 @@ def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS, include_dismissed=Fa
     dismissed = set()
     if not include_dismissed:
         dismissed = set(
-            DismissedStockAlert.objects.values_list(
+            DismissedStockAlert.objects.filter(sale_date__gte=start).values_list(
                 "shop_id", "product_id", "sale_date", "previous_date", "opening_stock", "previous_closing_stock"
             )
         )
-    alerts = []
     previous = {}
+    prior_rows = _latest_sale_rows(
+        {"total_stock__isnull": False, "sale_date__lt": start}
+    ).values_list("shop_id", "product_id", "closing_stock", "sale_date")
+    for shop_id, product_id, closing, previous_date in prior_rows:
+        previous[(shop_id, product_id)] = (closing, previous_date)
+
+    alerts = []
     rows = (
-        DailySale.objects.filter(total_stock__isnull=False)
+        DailySale.objects.filter(
+            total_stock__isnull=False,
+            sale_date__gte=start,
+        )
         .select_related("shop", "product")
         .order_by("shop_id", "product_id", "sale_date", "pk")
     )
@@ -505,30 +537,29 @@ def _low_stock_orders():
     for category in ORDER_CATEGORIES[1:]:
         category_filter |= Q(product__category__iexact=category)
 
-    rows = (
-        DailySale.objects.filter(
-            total_stock__isnull=False,
-            closing_stock__isnull=False,
+    latest = list(
+        _latest_sale_rows(
+            {"total_stock__isnull": False, "closing_stock__isnull": False}
         )
-        .filter(category_filter)
+        .filter(
+            category_filter,
+            closing_stock__gte=ORDER_MIN_BALANCE,
+            closing_stock__lte=ORDER_MAX_BALANCE,
+        )
         .select_related("shop", "product")
-        .order_by("shop_id", "product_id", "-sale_date", "-pk")
+        .order_by("shop_id", "product_id")
     )
-
-    latest = {}
-    for sale in rows:
-        latest.setdefault((sale.shop_id, sale.product_id), sale)
 
     prices = {
         (card.shop_id, card.product_id): card
         for card in ShopProduct.objects.filter(
-            shop_id__in={sale.shop_id for sale in latest.values()},
-            product_id__in={sale.product_id for sale in latest.values()},
+            shop_id__in={sale.shop_id for sale in latest},
+            product_id__in={sale.product_id for sale in latest},
         )
     }
 
     groups = {}
-    for sale in latest.values():
+    for sale in latest:
         balance = sale.closing_stock
         if balance is None or not (ORDER_MIN_BALANCE <= balance <= ORDER_MAX_BALANCE):
             continue
@@ -565,17 +596,14 @@ def _low_stock_orders():
 
 def _daily_sheet_openings(shop, day):
     """Return ``product_id -> last known closing stock`` before ``day``."""
-    openings = {}
-    history = (
-        DailySale.objects.filter(
-            shop=shop, sale_date__lt=day, closing_stock__isnull=False
-        )
-        .order_by("product_id", "-sale_date", "-id")
-        .values_list("product_id", "closing_stock")
-    )
-    for product_id, closing in history:
-        openings.setdefault(product_id, closing)
-    return openings
+    history = _latest_sale_rows(
+        {
+            "shop": shop,
+            "sale_date__lt": day,
+            "closing_stock__isnull": False,
+        }
+    ).values_list("product_id", "closing_stock")
+    return dict(history)
 
 
 def build_daily_sheet_context(shop, day=None):
@@ -586,10 +614,6 @@ def build_daily_sheet_context(shop, day=None):
     """
     today = timezone.localdate()
     day = day or today
-
-    # Heal the catalogue first: an item with no price card for this shop has
-    # no row on the sheet at all, which reads as a missing product.
-    _ensure_shop_cards(shop)
 
     price_card = list(
         ShopProduct.objects.filter(shop=shop, is_active=True)
@@ -768,26 +792,16 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         today = timezone.localdate()
         window_start = today - timedelta(days=OWNER_TREND_DAYS - 1)
+        chart_start = today - timedelta(days=OWNER_CHART_DAYS - 1)
+        chart_days = [chart_start + timedelta(days=i) for i in range(OWNER_CHART_DAYS)]
+        days = [window_start + timedelta(days=i) for i in range(OWNER_TREND_DAYS)]
 
         sales = DailySale.objects.select_related("product", "shop")
         shops = list(Shop.objects.all())
         context["shops"] = shops
-        worker_rows, unassigned_workers = _worker_directory()
+        worker_rows, unassigned_workers = _worker_directory(shops)
         context["worker_rows"] = worker_rows
         context["unassigned_workers"] = unassigned_workers
-
-        # Overall totals across every shop.
-        overall = sales.aggregate(
-            profit=Sum("profit"),
-            units=Sum("units_sold"),
-            revenue=Sum("total_revenue"),
-        )
-        total_expenses = _money(
-            ShopExpense.objects.aggregate(amount=Sum("amount"))["amount"]
-        )
-        context["total_profit"] = (_money(overall["profit"]) - total_expenses).quantize(Decimal("0.01"))
-        context["total_units"] = _money(overall["units"])
-        context["total_revenue"] = _money(overall["revenue"])
 
         # Per-shop profit, units and amount sold, one row per shop (zero-sold shops included).
         per_shop = {
@@ -801,36 +815,41 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             row["shop_id"]: _money(row["amount"])
             for row in ShopExpense.objects.values("shop_id").annotate(amount=Sum("amount"))
         }
-        today_per_shop = {
-            row["shop"]: _money(row["profit"])
-            for row in sales.filter(sale_date=today)
-            .values("shop")
+        # One 30-day trend query feeds the chart, the 7-day table and each
+        # shop's today/week totals. Values are net of that day's expenses.
+        trend_map = {}
+        for row in (
+            sales.filter(sale_date__gte=chart_start)
+            .values("sale_date", "shop")
             .annotate(profit=Sum("profit"))
-        }
-        today_expenses = {
-            row["shop_id"]: _money(row["amount"])
-            for row in ShopExpense.objects.filter(expense_date=today)
-            .values("shop_id")
+        ):
+            trend_map.setdefault(row["sale_date"], {})[row["shop"]] = _money(
+                row["profit"]
+            )
+        for row in (
+            ShopExpense.objects.filter(expense_date__gte=chart_start)
+            .values("expense_date", "shop_id")
             .annotate(amount=Sum("amount"))
-        }
-        week_per_shop = {
-            row["shop"]: _money(row["profit"])
-            for row in sales.filter(sale_date__gte=window_start)
-            .values("shop")
-            .annotate(profit=Sum("profit"))
-        }
-        week_expenses = {
-            row["shop_id"]: _money(row["amount"])
-            for row in ShopExpense.objects.filter(expense_date__gte=window_start)
-            .values("shop_id")
-            .annotate(amount=Sum("amount"))
-        }
+        ):
+            day_map = trend_map.setdefault(row["expense_date"], {})
+            day_map[row["shop_id"]] = (
+                _money(day_map.get(row["shop_id"])) - _money(row["amount"])
+            ).quantize(Decimal("0.01"))
+
         shop_rows = []
         for shop in shops:
             row = per_shop.get(shop.pk, {})
             gross_profit = _money(row.get("profit"))
-            today_profit = (today_per_shop.get(shop.pk, Decimal("0.00")) - today_expenses.get(shop.pk, Decimal("0.00"))).quantize(Decimal("0.01"))
-            week_profit = (week_per_shop.get(shop.pk, Decimal("0.00")) - week_expenses.get(shop.pk, Decimal("0.00"))).quantize(Decimal("0.01"))
+            today_profit = trend_map.get(today, {}).get(
+                shop.pk, Decimal("0.00")
+            )
+            week_profit = sum(
+                (
+                    trend_map.get(day, {}).get(shop.pk, Decimal("0.00"))
+                    for day in days
+                ),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"))
             shop_rows.append(
                 {
                     "shop": shop,
@@ -843,21 +862,18 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             )
         shop_rows.sort(key=lambda r: r["profit"], reverse=True)
         context["shop_rows"] = shop_rows
-
-        # Last 7 days as an explicit table (one row per day, one column per
-        # shop). Cells are built in `shops` order so they line up with the
-        # table header, which is rendered from the same list.
-        days = [window_start + timedelta(days=i) for i in range(OWNER_TREND_DAYS)]
-        trend = sales.filter(sale_date__gte=window_start).values("sale_date", "shop").annotate(
-            profit=Sum("profit")
+        context["total_profit"] = sum(
+            (row["profit"] for row in shop_rows), Decimal("0.00")
+        ).quantize(Decimal("0.01"))
+        context["total_units"] = sum(
+            (row["units"] for row in shop_rows), Decimal("0.00")
         )
-        trend_map = {}
-        for row in trend:
-            trend_map.setdefault(row["sale_date"], {})[row["shop"]] = _money(row["profit"])
-        for row in ShopExpense.objects.filter(expense_date__gte=window_start).values("expense_date", "shop_id").annotate(amount=Sum("amount")):
-            day_map = trend_map.setdefault(row["expense_date"], {})
-            day_map[row["shop_id"]] = (_money(day_map.get(row["shop_id"])) - _money(row["amount"])).quantize(Decimal("0.01"))
+        context["total_revenue"] = sum(
+            (row["revenue"] for row in shop_rows), Decimal("0.00")
+        )
 
+        # Cells are built in `shops` order so they line up with the table
+        # header, which is rendered from the same list.
         trend_rows = []
         for day in days:
             cells = trend_map.get(day, {})
@@ -876,11 +892,43 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         alert_shop_ids = {alert["shop"].pk for alert in context["stock_alerts"]}
         context["today"] = today
 
-        # "Latest trading day" snapshot across shops: use each shop's most recent sale date.
+        # "Latest trading day" snapshot across shops: use each shop's most
+        # recent sale date, then fetch every shop's snapshot in three queries
+        # instead of three queries per shop.
         latest_by_shop = {
             row["shop_id"]: row["latest"]
             for row in sales.values("shop_id").annotate(latest=Max("sale_date"))
         }
+        latest_sale_aggs = {}
+        latest_expense_aggs = {}
+        latest_cash_rows = {}
+        if latest_by_shop:
+            sale_filter = Q()
+            expense_filter = Q()
+            cash_filter = Q()
+            for shop_id, latest in latest_by_shop.items():
+                sale_filter |= Q(shop_id=shop_id, sale_date=latest)
+                expense_filter |= Q(shop_id=shop_id, expense_date=latest)
+                cash_filter |= Q(shop_id=shop_id, cash_date=latest)
+            latest_sale_aggs = {
+                (row["shop_id"], row["sale_date"]): row
+                for row in sales.filter(sale_filter)
+                .values("shop_id", "sale_date")
+                .annotate(
+                    revenue=Sum("total_revenue"),
+                    profit=Sum("profit"),
+                )
+            }
+            latest_expense_aggs = {
+                (row["shop_id"], row["expense_date"]): _money(row["amount"])
+                for row in ShopExpense.objects.filter(expense_filter)
+                .values("shop_id", "expense_date")
+                .annotate(amount=Sum("amount"))
+            }
+            latest_cash_rows = {
+                (row.shop_id, row.cash_date): row
+                for row in ShopDailyCash.objects.filter(cash_filter)
+            }
         latest_rows = []
         snapshot_totals = {
             "sales": Decimal("0.00"),
@@ -894,12 +942,11 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             latest = latest_by_shop.get(shop.pk)
             if latest is None:
                 continue
-            day_sales = sales.filter(shop=shop, sale_date=latest)
-            day_agg = day_sales.aggregate(revenue=Sum("total_revenue"), profit=Sum("profit"))
-            revenue = _money(day_agg["revenue"])
-            profit = _money(day_agg["profit"])
-            expenses = ShopExpense.total_for_day(shop, latest)
-            cash_row = ShopDailyCash.objects.filter(shop=shop, cash_date=latest).first()
+            day_agg = latest_sale_aggs.get((shop.pk, latest), {})
+            revenue = _money(day_agg.get("revenue"))
+            profit = _money(day_agg.get("profit"))
+            expenses = latest_expense_aggs.get((shop.pk, latest), Decimal("0.00"))
+            cash_row = latest_cash_rows.get((shop.pk, latest))
             mpesa = _money(cash_row.mpesa) if cash_row else Decimal("0.00")
             bill_out = _money(cash_row.bill_out) if cash_row else Decimal("0.00")
             bill_paid = _money(cash_row.bill_paid) if cash_row else Decimal("0.00")
@@ -976,25 +1023,9 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         context["given_out_today"] = given_out_today
 
         # --- Chart payloads, rendered by Chart.js in the template ---
-        week = sales.filter(sale_date__gte=window_start).aggregate(profit=Sum("profit"))
-        week_expense_total = _money(
-            ShopExpense.objects.filter(expense_date__gte=window_start).aggregate(amount=Sum("amount"))["amount"]
-        )
-        context["week_profit"] = (_money(week["profit"]) - week_expense_total).quantize(Decimal("0.01"))
-
-        chart_start = today - timedelta(days=OWNER_CHART_DAYS - 1)
-        chart_days = [chart_start + timedelta(days=i) for i in range(OWNER_CHART_DAYS)]
-        shop_trend = sales.filter(sale_date__gte=chart_start).values(
-            "sale_date", "shop"
-        ).annotate(profit=Sum("profit"))
-        trend_map = {}
-        for row in shop_trend:
-            trend_map.setdefault(row["sale_date"], {})[row["shop"]] = _money(
-                row["profit"]
-            )
-        for row in ShopExpense.objects.filter(expense_date__gte=chart_start).values("expense_date", "shop_id").annotate(amount=Sum("amount")):
-            day_map = trend_map.setdefault(row["expense_date"], {})
-            day_map[row["shop_id"]] = (_money(day_map.get(row["shop_id"])) - _money(row["amount"])).quantize(Decimal("0.01"))
+        context["week_profit"] = sum(
+            (row["week_profit"] for row in shop_rows), Decimal("0.00")
+        ).quantize(Decimal("0.01"))
 
         top_products = (
             sales.values("product__name", "product__category")
@@ -1616,9 +1647,6 @@ class ShopProfitSheetView(OwnerRequiredMixin, ManagerShopAccessMixin, TemplateVi
         posted = posted or {}
         expense_start = expense_end = day
         expense_dates = [day]
-        # Same healing as the daily sheet: an item with no price card for this
-        # shop has no row here either.
-        _ensure_shop_cards(self.shop)
         cards = ShopProduct.objects.filter(
             shop=self.shop, is_active=True
         ).select_related("product").order_by("product__name", "product__category")
@@ -3540,12 +3568,14 @@ def _shop_report_data(shop):
         row["revenue"] = _money(row["revenue"])
         row["profit"] = _money(row["profit"])
 
-    totals = sales.aggregate(profit=Sum("profit"), units=Sum("units_sold"), revenue=Sum("total_revenue"))
-    return day_rows, top_products, {
-        "profit": _money(totals["profit"]),
-        "units": _money(totals["units"]),
-        "revenue": _money(totals["revenue"]),
+    totals = {
+        "profit": sum((row["profit"] for row in day_rows), Decimal("0.00")).quantize(
+            Decimal("0.01")
+        ),
+        "units": sum((row["units"] for row in day_rows), Decimal("0.00")),
+        "revenue": sum((row["revenue"] for row in day_rows), Decimal("0.00")),
     }
+    return day_rows, top_products, totals
 
 
 class ShopDetailView(OwnerRequiredMixin, DetailView):
@@ -4023,15 +4053,26 @@ class OwnerNotificationsReadView(OwnerRequiredMixin, View):
 
 class OwnerNotificationsCountView(OwnerRequiredMixin, View):
     def get(self, request, *args, **kwargs):
-        qs = OwnerNotification.objects.filter(is_read=False).select_related("shop", "actor")
-        latest = qs.first()
+        latest = (
+            OwnerNotification.objects.filter(is_read=False)
+            .annotate(unread_total=Window(expression=Count("pk")))
+            .order_by("-created_at", "-pk")
+            .values(
+                "id",
+                "title",
+                "message",
+                "url",
+                "unread_total",
+            )
+            .first()
+        )
         return JsonResponse(
             {
-                "unread": qs.count(),
-                "latest_id": latest.pk if latest else None,
-                "latest_title": latest.title if latest else "",
-                "latest_message": latest.message if latest else "",
-                "latest_url": latest.url if latest else "",
+                "unread": latest["unread_total"] if latest else 0,
+                "latest_id": latest["id"] if latest else None,
+                "latest_title": latest["title"] if latest else "",
+                "latest_message": latest["message"] if latest else "",
+                "latest_url": latest["url"] if latest else "",
             }
         )
 

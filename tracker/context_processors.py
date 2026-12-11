@@ -6,11 +6,17 @@ def owner_notifications(request):
     user = getattr(request, "user", None)
     if not user or not user.is_authenticated or not getattr(user, "is_owner", lambda: False)():
         return {}
+    from django.db.models import Count, Window
+
     from .models import OwnerNotification
 
-    qs = OwnerNotification.objects.select_related("shop", "actor")
-    unread = qs.filter(is_read=False)
+    unread = list(
+        OwnerNotification.objects.filter(is_read=False)
+        .select_related("shop", "actor")
+        .annotate(unread_total=Window(expression=Count("pk")))
+        .order_by("-created_at", "-pk")[:8]
+    )
     return {
-        "owner_notification_unread_count": unread.count(),
-        "owner_notifications_preview": list(unread[:8]),
+        "owner_notification_unread_count": unread[0].unread_total if unread else 0,
+        "owner_notifications_preview": unread,
     }

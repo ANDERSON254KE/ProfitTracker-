@@ -325,6 +325,10 @@ class DailySale(models.Model):
                 fields=["sale_date", "shop", "product"],
                 name="dailysale_date_shop_prod_idx",
             ),
+            models.Index(
+                fields=["shop", "product", "-sale_date", "-id"],
+                name="dailysale_shop_prod_date_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(

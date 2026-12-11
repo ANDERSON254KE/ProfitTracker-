@@ -1577,14 +1577,14 @@ class CommonSheetActionTests(BaseDataTestCase):
         self.assertFalse(MasterProduct.objects.filter(category="250ml").exists())
         self.assertEqual(MasterProduct.objects.filter(category="").count(), 2)
 
-    def test_an_item_without_a_price_card_still_reaches_the_sheet(self):
-        # Empire does not stock Blue Ice, so the sheet used to omit it entirely.
+    def test_opening_the_sheet_does_not_create_missing_price_cards(self):
+        # Reading a sheet must not write to the catalogue on every page load.
         self.assertFalse(
             ShopProduct.objects.filter(shop=self.empire, product=self.blue_ice).exists()
         )
         context = build_daily_sheet_context(self.empire)
-        self.assertIn("Blue Ice", {row["product"].name for row in context["rows"]})
-        self.assertTrue(
+        self.assertNotIn("Blue Ice", {row["product"].name for row in context["rows"]})
+        self.assertFalse(
             ShopProduct.objects.filter(shop=self.empire, product=self.blue_ice).exists()
         )
 
