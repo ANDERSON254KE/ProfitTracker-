@@ -227,6 +227,17 @@ class DailySalesSheetForm(forms.Form):
             return "bad"
         return value
 
+    def _getlist(self, key):
+        """Read repeated inputs from a QueryDict or a plain test dict."""
+        if hasattr(self.data, "getlist"):
+            return self.data.getlist(key)
+        value = self.data.get(key)
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple)):
+            return list(value)
+        return [value]
+
     def clean(self):
         """Parse and validate the per-product stock inputs.
 
@@ -263,12 +274,34 @@ class DailySalesSheetForm(forms.Form):
 
         for product_id in sorted(product_ids):
             opening = self._parse(self.data.get(self.OPENING_PREFIX + str(product_id)))
-            additional = self._parse(
-                self.data.get(self.ADDITIONAL_PREFIX + str(product_id)),
-                allow_negative=True,
-            )
             total = self._parse(self.data.get(self.TOTAL_PREFIX + str(product_id)))
             closing = self._parse(self.data.get(self.CLOSING_PREFIX + str(product_id)))
+
+            add_values = self._getlist(
+                self.ADDITIONAL_PREFIX + str(product_id)
+            )
+            note_values = self._getlist(self.NOTE_PREFIX + str(product_id))
+            movements = []
+            has_bad_additional = False
+            for index, raw in enumerate(add_values):
+                value = self._parse(raw, allow_negative=True)
+                if value == "bad":
+                    has_bad_additional = True
+                    continue
+                if value is None:
+                    continue
+                party = (
+                    note_values[index] if index < len(note_values) else ""
+                ).strip()[:200]
+                movements.append({"quantity": value, "party": party})
+            additional = (
+                sum(
+                    (movement["quantity"] for movement in movements),
+                    Decimal("0.00"),
+                )
+                if movements
+                else None
+            )
 
             if product_id not in stocked:
                 self.add_error(None, "One of the products is not stocked by this shop.")
@@ -305,12 +338,13 @@ class DailySalesSheetForm(forms.Form):
                 name
                 for name, value in (
                     ("opening stock", opening),
-                    ("additional stock", additional),
                     ("total stock", total),
                     ("closing stock", closing),
                 )
                 if value == "bad"
             ]
+            if has_bad_additional:
+                bad.append("additional stock")
             if bad:
                 self.add_error(
                     None,
@@ -378,16 +412,26 @@ class DailySalesSheetForm(forms.Form):
                         f"{opening + additional:f}. Saved anyway -- double-check the count."
                     )
 
-            note = (
-                (self.data.get(self.NOTE_PREFIX + str(product_id)) or "").strip()
-                if additional < 0 else ""
-            )
+            # Keep the legacy single-text note for negative movements only; the
+            # itemised movement log carries who/where for both directions.
+            stock_note = ", ".join(
+                movement["party"]
+                for movement in movements
+                if movement["quantity"] < 0 and movement["party"]
+            )[:200]
             entries[product_id] = {
                 "opening": opening,
                 "additional": additional,
                 "total": total,
                 "closing": closing,
-                "note": note[:200],
+                "note": stock_note,
+                "movements": [
+                    {
+                        "quantity": str(movement["quantity"]),
+                        "party": movement["party"],
+                    }
+                    for movement in movements
+                ],
                 "cost": stocked[product_id].cost_price,
                 "price": stocked[product_id].selling_price,
             }
@@ -437,6 +481,7 @@ class DailySalesSheetForm(forms.Form):
             sale.total_stock = figures["total"]
             sale.closing_stock = figures["closing"]
             sale.stock_note = figures["note"]
+            sale.stock_movements = figures["movements"]
             sale.unit_cost_at_sale = figures["cost"]
             sale.unit_price_at_sale = figures["price"]
             return sale

@@ -32,6 +32,7 @@ from tracker.models import (
     ShopDailyProfit,
     ShopExpense,
     ShopProduct,
+    SheetEditRequest,
     StockAddition,
 )
 from tracker.templatetags.money import ksh, signed_ksh, units
@@ -2130,12 +2131,19 @@ class DailySalesSheetTests(BaseDataTestCase):
 
     def test_an_opening_count_that_differs_from_yesterdays_close_warns(self):
         """A typed opening that disagrees with the last closing is flagged."""
-        self.client.force_login(self.fig_manager)
         yesterday = timezone.localdate() - timedelta(days=1)
-        payload = self.stock(self.gilbeys, additional="10", closing="6")
-        payload["day"] = yesterday.isoformat()
-        self.client.post(reverse(self.SHEET), payload)
+        DailySale.objects.create(
+            shop=self.fig_tree,
+            product=self.gilbeys,
+            sale_date=yesterday,
+            opening_stock=Decimal("0"),
+            additional_stock=Decimal("10"),
+            total_stock=Decimal("10"),
+            closing_stock=Decimal("6"),
+            recorded_by=self.fig_manager,
+        )
 
+        self.client.force_login(self.fig_manager)
         payload = self.stock(self.gilbeys, additional="6", closing="2")
         payload[f"open_{self.gilbeys.pk}"] = "4"
         response = self.client.post(reverse(self.SHEET), payload, follow=True)
@@ -2478,6 +2486,17 @@ class DailySalesSheetTests(BaseDataTestCase):
         self.assertRedirects(
             response, f"{reverse(self.SHEET)}?date={yesterday.isoformat()}"
         )
+        edit_request = SheetEditRequest.objects.get(
+            shop=self.fig_tree, sale_date=yesterday
+        )
+        self.assertEqual(edit_request.status, SheetEditRequest.Status.PENDING)
+        self.assertFalse(DailySale.objects.filter(sale_date=yesterday).exists())
+
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("sheet_edit_request_review", args=[edit_request.pk, "approve"])
+        )
+        self.assertRedirects(response, reverse("stock_alerts"))
 
         sale = DailySale.objects.get(sale_date=yesterday)
         self.assertEqual(sale.units_sold, Decimal("4.00"))

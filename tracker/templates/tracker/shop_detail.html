@@ -94,6 +94,7 @@
                     <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Total</th>
                     <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Closing</th>
                     <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Units sold</th>
+                    <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-left font-semibold">Stock in/out · who</th>
                     <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Amount</th>
                     <th class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold">Profit</th>
                 </tr>
@@ -108,18 +109,28 @@
                     <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700">{% if sale.total_stock != None %}{{ sale.total_stock|units }}{% else %}?{% endif %}</td>
                     <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700">{% if sale.closing_stock != None %}{{ sale.closing_stock|units }}{% else %}?{% endif %}</td>
                     <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right font-semibold tabular-nums text-slate-900">{{ sale.units_sold|units }}</td>
+                    <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-left text-[11px] leading-tight text-slate-600">
+                        {% for movement in sale.movement_lines %}
+                        <div class="whitespace-nowrap">
+                            <span class="font-semibold tabular-nums {% if movement.direction == 'out' %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ movement.quantity|units }}</span>
+                            {% if movement.party %}<span class="text-slate-500">{{ movement.party }}</span>{% endif %}
+                        </div>
+                        {% empty %}
+                        {% if sale.stock_note %}<span>{{ sale.stock_note }}</span>{% else %}<span class="text-slate-300">—</span>{% endif %}
+                        {% endfor %}
+                    </td>
                     <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right tabular-nums text-slate-700 whitespace-nowrap">{{ sale.total_revenue|ksh }}</td>
                     <td class="px-1.5 py-1 sm:px-3 sm:py-1.5 text-right font-semibold tabular-nums whitespace-nowrap {% if sale.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ sale.profit|ksh }}</td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="9" class="px-4 py-6 text-center text-slate-500">Nothing was recorded on this date.</td>
+                    <td colspan="10" class="px-4 py-6 text-center text-slate-500">Nothing was recorded on this date.</td>
                 </tr>
                 {% endfor %}
             </tbody>
             <tfoot class="border-t border-slate-200 bg-slate-50 text-xs sm:text-sm">
                 <tr>
-                    <td class="sticky left-0 z-10 bg-slate-50 px-2 py-1.5 sm:px-3 sm:py-2 font-semibold text-slate-900" colspan="6">Day total</td>
+                    <td class="sticky left-0 z-10 bg-slate-50 px-2 py-1.5 sm:px-3 sm:py-2 font-semibold text-slate-900" colspan="7">Day total</td>
                     <td class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold text-slate-900">{{ day_totals.units|units }}</td>
                     <td class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-semibold text-slate-900 whitespace-nowrap">{{ day_totals.revenue|ksh }}</td>
                     <td class="px-1.5 py-1.5 sm:px-3 sm:py-2 text-right font-bold whitespace-nowrap {% if day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ day_totals.profit|ksh }}</td>

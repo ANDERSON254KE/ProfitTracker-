@@ -102,6 +102,10 @@
                            class="text-sm font-medium {% if request.resolver_match.url_name == 'owner_dashboard' %}text-indigo-400{% else %}hover:text-indigo-300{% endif %}">
                             All Shops
                         </a>
+                        <a href="{% url 'orders' %}"
+                           class="text-sm font-medium {% if request.resolver_match.url_name == 'orders' %}text-indigo-400{% else %}hover:text-indigo-300{% endif %}">
+                            Orders
+                        </a>
                         <a href="{% url 'product_report' %}"
                            class="text-sm font-medium {% if request.resolver_match.url_name == 'product_report' %}text-indigo-400{% else %}hover:text-indigo-300{% endif %}">
                             Reports
@@ -206,6 +210,7 @@
     <div class="mx-auto flex max-w-7xl flex-wrap gap-x-5 gap-y-2 sm:px-2">
         {% if user.role == 'OWNER' %}
         <a href="{% url 'owner_dashboard' %}" class="py-1 text-sm font-medium hover:text-indigo-300">All Shops</a>
+        <a href="{% url 'orders' %}" class="py-1 text-sm font-medium hover:text-indigo-300">Orders</a>
         <a href="{% url 'product_report' %}" class="py-1 text-sm font-medium hover:text-indigo-300">Reports / Profit Sheets</a>
         <a href="{% url 'product_comparison' %}" class="py-1 text-sm font-medium text-white hover:text-indigo-300">Compare</a>
         <a href="{% url 'shop_pricing' %}" class="py-1 text-sm font-medium hover:text-indigo-300">Pricing</a>

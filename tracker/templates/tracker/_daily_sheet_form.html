@@ -106,17 +106,12 @@
                                    title="Yesterday's closing stock"
                                    class="in-open stock-input h-9 w-full min-w-0 rounded-md border border-zinc-200 bg-white px-2 text-right text-sm tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
                         </label>
-                        <div class="min-w-0">
+                        <label class="block min-w-0">
                             <span class="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-zinc-500 sm:hidden">Add</span>
-                            <input type="number" name="add_{{ row.product.pk }}" inputmode="decimal" step="any"
-                                   value="{{ row.additional_input }}" placeholder="0"
-                                   title="Negative means goods given out"
-                                   class="in-add stock-input h-9 w-full min-w-0 rounded-md border border-zinc-200 bg-white px-2 text-right text-sm tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
-                            <input type="text" name="note_{{ row.product.pk }}" value="{{ row.note_input }}"
-                                   placeholder="To who? (if given out)" maxlength="200"
-                                   aria-label="Who received these products?"
-                                   class="stock-note mt-1 hidden h-7 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] text-zinc-700 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
-                        </div>
+                            <input type="text" readonly tabindex="-1" value="{{ row.additional_input }}" placeholder="0"
+                                   title="Net of the stock in/out lines below"
+                                   class="in-add-total h-9 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-100 px-2 text-right text-sm tabular-nums text-zinc-700">
+                        </label>
                         <label class="block min-w-0">
                             <span class="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-zinc-500 sm:hidden">Closing</span>
                             <input type="number" name="close_{{ row.product.pk }}" inputmode="decimal" min="0" step="any"
@@ -127,6 +122,33 @@
 
                     <div class="hidden text-right text-sm font-medium tabular-nums text-zinc-700 sm:block">
                         <span class="row-revenue">{% if row.entry %}{{ row.amount|ksh }}{% else %}—{% endif %}</span>
+                    </div>
+
+                    <div class="movement-log mt-2 border-t border-zinc-100 pt-2 sm:col-span-5">
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-[10px] font-medium uppercase tracking-wide text-zinc-500">Stock in / out &amp; who</p>
+                            <button type="button" data-product="{{ row.product.pk }}"
+                                    class="add-movement text-[11px] font-medium text-indigo-600 hover:text-indigo-500">
+                                + Add line
+                            </button>
+                        </div>
+                        <div class="movement-lines mt-1 space-y-1">
+                            {% for movement in row.movements_input %}
+                            <div class="movement-line flex items-center gap-1.5">
+                                <input type="number" name="add_{{ row.product.pk }}" inputmode="decimal" step="any"
+                                       value="{{ movement.quantity }}" placeholder="+/- qty"
+                                       title="Positive = stock received, negative = given out"
+                                       class="in-add stock-input h-8 w-20 shrink-0 rounded-md border border-zinc-200 bg-white px-2 text-right text-sm tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
+                                <input type="text" name="note_{{ row.product.pk }}" value="{{ movement.party }}"
+                                       placeholder="To who / from where" maxlength="200"
+                                       aria-label="Who received or supplied these products?"
+                                       class="stock-note h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] text-zinc-700 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
+                                <button type="button"
+                                        class="remove-movement h-8 w-8 shrink-0 rounded-md border border-zinc-200 bg-white text-zinc-500 hover:bg-rose-50 hover:text-rose-600"
+                                        aria-label="Remove stock line">×</button>
+                            </div>
+                            {% endfor %}
+                        </div>
                     </div>
                 </div>
             {% endfor %}
@@ -231,10 +253,11 @@
     </div>
 
     <p class="mt-2 text-xs text-zinc-500">
-        Opening stock defaults to yesterday's closing stock and can be corrected. Enter stock received
-        (a negative amount means goods given out — say who in “To who?”), then today's closing count;
-        sold units and the amount are worked out for you. New products appear immediately and are marked
-        “needs pricing” until the owner sets their prices.
+        Opening stock defaults to yesterday's closing stock and can be corrected. Use the stock in/out lines
+        to record each movement — positive for stock received, negative for goods given out — and say who or
+        where. Add as many lines as needed for the same product, then enter today's closing count; sold units
+        and the amount are worked out for you. New products appear immediately and are marked “needs pricing”
+        until the owner sets their prices.
     </p>
     </fieldset>
 </form>
@@ -291,14 +314,16 @@
 
             rows.forEach(function (row) {
                 const openInput = row.querySelector(".in-open");
-                const addInput = row.querySelector(".in-add");
+                const addInputs = Array.from(row.querySelectorAll(".in-add"));
                 const closeInput = row.querySelector(".in-close");
-                const add = num(addInput);
+                let add = 0;
+                addInputs.forEach(function (input) {
+                    const value = num(input);
+                    if (value !== null) add += value;
+                });
+                const addTotal = row.querySelector(".in-add-total");
+                if (addTotal) addTotal.value = add ? quantity.format(add) : "";
                 const closing = num(closeInput);
-                const noteInput = row.querySelector(".stock-note");
-                if (noteInput) {
-                    noteInput.classList.toggle("hidden", add === null || add >= 0);
-                }
                 const opening = openInput && openInput.value !== ""
                     ? (parseFloat(openInput.value) || 0)
                     : (parseFloat(row.dataset.opening) || 0);
@@ -306,7 +331,7 @@
 
                 closeInput.classList.remove(...badClass);
 
-                if (add === null && closing === null) {
+                if (add === 0 && closing === null) {
                     if (opening > 0) {
                         closeInput.classList.add(...badClass);
                         setRevenue(row, "…");
@@ -422,6 +447,61 @@
             row.append(description, amount, remove);
             return row;
         }
+
+        function makeMovementLine(productId) {
+            const line = document.createElement("div");
+            line.className = "movement-line flex items-center gap-1.5";
+
+            const quantity = document.createElement("input");
+            quantity.type = "number";
+            quantity.name = "add_" + productId;
+            quantity.inputMode = "decimal";
+            quantity.step = "any";
+            quantity.placeholder = "+/- qty";
+            quantity.title = "Positive = stock received, negative = given out";
+            quantity.className = "in-add stock-input h-8 w-20 shrink-0 rounded-md border border-zinc-200 bg-white px-2 text-right text-sm tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10";
+            quantity.addEventListener("input", update);
+            quantity.addEventListener("change", update);
+
+            const party = document.createElement("input");
+            party.type = "text";
+            party.name = "note_" + productId;
+            party.maxLength = 200;
+            party.placeholder = "To who / from where";
+            party.setAttribute("aria-label", "Who received or supplied these products?");
+            party.className = "stock-note h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] text-zinc-700 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10";
+
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "remove-movement h-8 w-8 shrink-0 rounded-md border border-zinc-200 bg-white text-zinc-500 hover:bg-rose-50 hover:text-rose-600";
+            remove.textContent = "×";
+            remove.setAttribute("aria-label", "Remove stock line");
+
+            line.append(quantity, party, remove);
+            return line;
+        }
+
+        form.addEventListener("click", function (event) {
+            const addButton = event.target.closest(".add-movement");
+            if (addButton) {
+                const row = addButton.closest(".sheet-row");
+                const lines = row && row.querySelector(".movement-lines");
+                if (!lines) return;
+                const line = makeMovementLine(addButton.dataset.product);
+                lines.appendChild(line);
+                line.querySelector(".in-add").focus();
+                update();
+                return;
+            }
+            const removeButton = event.target.closest(".remove-movement");
+            if (removeButton) {
+                const line = removeButton.closest(".movement-line");
+                if (line) {
+                    line.remove();
+                    update();
+                }
+            }
+        });
 
         searchInput.addEventListener("input", applyFilter);
         searchInput.addEventListener("search", applyFilter);

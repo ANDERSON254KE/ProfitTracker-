@@ -15,7 +15,7 @@ The domain is deliberately split in three:
   :meth:`DailySale.save` -- they are never accepted from a client.
 """
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
@@ -288,6 +288,12 @@ class DailySale(models.Model):
     stock_note = models.CharField(
         "Stock Note", max_length=200, blank=True, default=""
     )
+    stock_movements = models.JSONField(
+        "Stock Movements",
+        default=list,
+        blank=True,
+        help_text="Itemised stock in/out lines: quantity and who/where.",
+    )
     unit_cost_at_sale = models.DecimalField(
         "Unit Cost at Sale", max_digits=12, decimal_places=2
     )
@@ -351,9 +357,52 @@ class DailySale(models.Model):
     @property
     def given_out(self):
         """Positive units given out when additional stock was entered negative."""
+        given = Decimal("0.00")
+        for movement in self.stock_movements or []:
+            try:
+                quantity = Decimal(str(movement.get("quantity", 0)))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+            if quantity < 0:
+                given += -quantity
+        if given > 0:
+            return given.quantize(Decimal("0.01"))
         if self.additional_stock is not None and self.additional_stock < 0:
             return (-self.additional_stock).quantize(Decimal("0.01"))
         return None
+
+    @property
+    def received_in(self):
+        """Positive units received in, itemised by the stock movement log."""
+        received = Decimal("0.00")
+        for movement in self.stock_movements or []:
+            try:
+                quantity = Decimal(str(movement.get("quantity", 0)))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+            if quantity > 0:
+                received += quantity
+        return received.quantize(Decimal("0.01"))
+
+    @property
+    def movement_lines(self):
+        """Return the itemised stock movements with direction labels."""
+        lines = []
+        for movement in self.stock_movements or []:
+            try:
+                quantity = Decimal(str(movement.get("quantity", 0)))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+            if not quantity:
+                continue
+            lines.append(
+                {
+                    "quantity": quantity,
+                    "direction": "out" if quantity < 0 else "in",
+                    "party": (movement.get("party") or "").strip(),
+                }
+            )
+        return lines
 
     def clean(self) -> None:
         """Lock the sale's prices to the shop's current price card.
@@ -507,6 +556,12 @@ class ShopDailyCash(models.Model):
         blank=True,
         default="",
         help_text="M-Pesa/bank transaction message for deposits made this day.",
+    )
+    after_business_message = models.TextField(
+        "Post-biashara Message",
+        blank=True,
+        default="",
+        help_text="Message the manager posts after the day's business.",
     )
     recorded_by = models.ForeignKey(
         CustomUser, on_delete=models.PROTECT, related_name="recorded_daily_cash"
