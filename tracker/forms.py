@@ -21,6 +21,7 @@ from django.utils import timezone
 from .models import (
     CustomUser,
     DailySale,
+    ManagerShort,
     MasterProduct,
     Shop,
     ShopDailyCash,
@@ -610,6 +611,41 @@ class StockAdditionForm(forms.ModelForm):
         self.fields["product"].label_from_instance = lambda product: (
             f"{product.name} ({product.category})" if product.category else product.name
         )
+
+
+class ManagerShortForm(forms.ModelForm):
+    """Record a dated short against one manager's future salary."""
+
+    class Meta:
+        model = ManagerShort
+        fields = ["short_date", "amount", "note"]
+        widgets = {
+            "short_date": forms.DateInput(attrs={"type": "date"}),
+            "note": forms.TextInput(attrs={"placeholder": "What was the short for?"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.initial.get("short_date"):
+            self.initial["short_date"] = timezone.localdate()
+        for name, field in self.fields.items():
+            field.widget.attrs.setdefault(
+                "class",
+                "mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 "
+                "py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500",
+            )
+
+    def clean_short_date(self):
+        short_date = self.cleaned_data["short_date"]
+        if short_date > timezone.localdate():
+            raise ValidationError("Short dates cannot be in the future.")
+        return short_date
+
+    def clean_amount(self):
+        amount = self.cleaned_data["amount"]
+        if amount <= Decimal("0.00"):
+            raise ValidationError("Enter a short amount greater than zero.")
+        return amount
 
 
 class WorkerProfileForm(forms.ModelForm):

@@ -41,6 +41,7 @@ from .forms import (
     DailySaleForm,
     DailySalesSheetForm,
     ManagerAccountForm,
+    ManagerShortForm,
     ShopDailyCashForm,
     ShopPricingForm,
     StockAdditionForm,
@@ -54,9 +55,13 @@ from .mixins import (
     OwnerRequiredMixin,
 )
 from .models import (
+    DAILY_MANAGER_SALARY,
+    MAX_DAILY_SHORT_DEDUCTION,
     CustomUser,
     DailySale,
     DismissedStockAlert,
+    ManagerSalaryRecord,
+    ManagerShort,
     MasterProduct,
     OwnerNotification,
     ProductCategory,
@@ -74,8 +79,6 @@ from .price_list import price_list_order, price_list_rank
 OWNER_TREND_DAYS = 7
 #: Days spanned by the owner's dashboard profit-trend chart.
 OWNER_CHART_DAYS = 30
-#: Number of recent deposit messages shown on the owner's dashboard.
-OWNER_DEPOSIT_ROWS = 20
 #: Products listed in the owner's "top products" chart.
 OWNER_TOP_PRODUCTS = 10
 
@@ -149,6 +152,112 @@ def _worker_directory(shops=None):
             }
         )
     return rows, unassigned
+
+
+def _manager_short_balance(manager, on_date=None):
+    """Return a manager's unpaid short, never below zero."""
+    shorts = ManagerShort.objects.filter(manager=manager)
+    if on_date is not None:
+        shorts = shorts.filter(short_date__lte=on_date)
+    short_total = _money(shorts.aggregate(total=Sum("amount"))["total"])
+    deducted = _money(
+        ManagerSalaryRecord.objects.filter(manager=manager).aggregate(
+            total=Sum("short_deduction")
+        )["total"]
+    )
+    return max(short_total - deducted, Decimal("0.00")).quantize(Decimal("0.01"))
+
+
+def _attach_worker_short_balances(workers):
+    ids = [worker.pk for worker in workers]
+    if not ids:
+        return
+    shorts = {
+        row["manager_id"]: _money(row["total"])
+        for row in ManagerShort.objects.filter(manager_id__in=ids)
+        .values("manager_id")
+        .annotate(total=Sum("amount"))
+    }
+    deductions = {
+        row["manager_id"]: _money(row["total"])
+        for row in ManagerSalaryRecord.objects.filter(manager_id__in=ids)
+        .values("manager_id")
+        .annotate(total=Sum("short_deduction"))
+    }
+    for worker in workers:
+        worker.short_balance = max(
+            shorts.get(worker.pk, Decimal("0.00"))
+            - deductions.get(worker.pk, Decimal("0.00")),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+
+
+def _sync_manager_salary(manager, shop, day):
+    """Create one salary and short recovery for a manager's submitted day."""
+    if manager is None or shop is None or not manager.is_manager():
+        return None
+
+    short_total = _money(
+        ManagerShort.objects.filter(manager=manager, short_date__lte=day).aggregate(
+            total=Sum("amount")
+        )["total"]
+    )
+    already_deducted = _money(
+        ManagerSalaryRecord.objects.filter(manager=manager).aggregate(
+            total=Sum("short_deduction")
+        )["total"]
+    )
+    balance_before = max(
+        short_total - already_deducted, Decimal("0.00")
+    ).quantize(Decimal("0.01"))
+    deduction = min(balance_before, MAX_DAILY_SHORT_DEDUCTION).quantize(
+        Decimal("0.01")
+    )
+    balance_after = (balance_before - deduction).quantize(Decimal("0.01"))
+
+    record, created = ManagerSalaryRecord.objects.get_or_create(
+        manager=manager,
+        salary_date=day,
+        defaults={
+            "shop": shop,
+            "gross_salary": DAILY_MANAGER_SALARY,
+            "short_deduction": deduction,
+            "net_salary": DAILY_MANAGER_SALARY - deduction,
+            "short_balance_before": balance_before,
+            "short_balance_after": balance_after,
+            "recorded_by": manager,
+        },
+    )
+    if not created:
+        return record
+
+    name = manager.get_full_name() or manager.username
+    ShopExpense.objects.get_or_create(
+        salary_record=record,
+        source=ShopExpense.Source.SALARY,
+        defaults={
+            "shop": shop,
+            "expense_date": day,
+            "description": f"Salary - {name}",
+            "amount": DAILY_MANAGER_SALARY,
+            "manager": manager,
+            "recorded_by": manager,
+        },
+    )
+    if deduction > 0:
+        ShopExpense.objects.get_or_create(
+            salary_record=record,
+            source=ShopExpense.Source.SHORT_RECOVERY,
+            defaults={
+                "shop": shop,
+                "expense_date": day,
+                "description": f"Short recovery - {name}",
+                "amount": -deduction,
+                "manager": manager,
+                "recorded_by": manager,
+            },
+        )
+    return record
 
 
 def _notify_owners(shop, actor, title, message="", url=""):
@@ -524,7 +633,7 @@ def _opening_stock_alerts(days_back=OWNER_STOCK_ALERT_DAYS, include_dismissed=Fa
                 )
         previous[key] = (sale.closing_stock, sale.sale_date)
     alerts.sort(key=lambda alert: (alert["date"], alert["shop"].name, alert["product"].name), reverse=True)
-    return alerts[:limit]
+    return alerts if limit is None else alerts[:limit]
 
 
 def _low_stock_orders():
@@ -550,14 +659,6 @@ def _low_stock_orders():
         .order_by("shop_id", "product_id")
     )
 
-    prices = {
-        (card.shop_id, card.product_id): card
-        for card in ShopProduct.objects.filter(
-            shop_id__in={sale.shop_id for sale in latest},
-            product_id__in={sale.product_id for sale in latest},
-        )
-    }
-
     groups = {}
     for sale in latest:
         balance = sale.closing_stock
@@ -567,24 +668,13 @@ def _low_stock_orders():
             sale.shop_id,
             {"shop": sale.shop, "items": [], "sort_key": sale.shop.name.lower()},
         )
-        card = prices.get((sale.shop_id, sale.product_id))
-        group["items"].append(
-            {
-                "product": sale.product,
-                "category": sale.product.category,
-                "balance": balance,
-                "sale_date": sale.sale_date,
-                "cost_price": card.cost_price if card else None,
-                "selling_price": card.selling_price if card else None,
-            }
-        )
+        group["items"].append({"product": sale.product})
 
     result = []
     for group in groups.values():
         group["items"].sort(
             key=lambda item: (
-                item["category"].lower(),
-                item["balance"],
+                item["product"].category.lower(),
                 item["product"].name.lower(),
             )
         )
@@ -681,15 +771,37 @@ def build_daily_sheet_context(shop, day=None):
     bill_paid = cash_record.bill_paid if cash_record else Decimal("0.00")
     total_sales = _money(totals["revenue"])
 
-    expense_rows = [
-        {"description": row["description"], "amount": _input_value(row["amount"])}
-        for row in ShopExpense.objects.filter(shop=shop, expense_date=day)
+    expense_queryset = (
+        ShopExpense.objects.filter(shop=shop, expense_date=day)
         .order_by("pk")
-        .values("description", "amount")
-    ]
-    expense_total = sum(
-        (Decimal(str(row["amount"])) for row in expense_rows), Decimal("0.00")
+        .values("description", "amount", "source")
     )
+    manual_expense_rows = [
+        {
+            "description": row["description"],
+            "amount": _input_value(row["amount"]),
+            "source": row["source"],
+        }
+        for row in expense_queryset
+        if row["source"] == ShopExpense.Source.MANUAL
+    ]
+    auto_expense_rows = [
+        {
+            "description": row["description"],
+            "amount": _money(row["amount"]),
+            "source": row["source"],
+        }
+        for row in expense_queryset
+        if row["source"] != ShopExpense.Source.MANUAL
+    ]
+    manual_expense_total = sum(
+        (Decimal(str(row["amount"])) for row in manual_expense_rows), Decimal("0.00")
+    )
+    auto_expense_total = sum(
+        (row["amount"] for row in auto_expense_rows), Decimal("0.00")
+    )
+    expense_total = manual_expense_total + auto_expense_total
+    expense_rows = manual_expense_rows
     cash = total_sales - mpesa
     balance = cash - expense_total - bill_out + bill_paid
 
@@ -727,7 +839,14 @@ def build_daily_sheet_context(shop, day=None):
         "cash_expenses": (
             format(expense_total.normalize(), "f") if expense_total else ""
         ),
+        "cash_manual_expenses": (
+            format(manual_expense_total.normalize(), "f")
+            if manual_expense_total
+            else ""
+        ),
         "expense_rows": expense_rows,
+        "auto_expense_rows": auto_expense_rows,
+        "auto_expense_total": auto_expense_total,
         "cash_total_sales": total_sales,
         "cash_cash": cash,
         "cash_expense_total": expense_total,
@@ -895,10 +1014,26 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         # "Latest trading day" snapshot across shops: use each shop's most
         # recent sale date, then fetch every shop's snapshot in three queries
         # instead of three queries per shop.
-        latest_by_shop = {
-            row["shop_id"]: row["latest"]
-            for row in sales.values("shop_id").annotate(latest=Max("sale_date"))
-        }
+        sale_dates = list(
+            sales.values_list("sale_date", flat=True)
+            .distinct()
+            .order_by("-sale_date")
+        )
+        selected_sales_date = _parse_date(self.request.GET.get("sales_date"))
+        if selected_sales_date is not None:
+            latest_by_shop = {
+                shop_id: selected_sales_date
+                for shop_id in sales.filter(sale_date=selected_sales_date)
+                .values_list("shop_id", flat=True)
+                .distinct()
+            }
+            latest_day_label = selected_sales_date
+        else:
+            latest_by_shop = {
+                row["shop_id"]: row["latest"]
+                for row in sales.values("shop_id").annotate(latest=Max("sale_date"))
+            }
+            latest_day_label = max(latest_by_shop.values(), default=None)
         latest_sale_aggs = {}
         latest_expense_aggs = {}
         latest_cash_rows = {}
@@ -986,12 +1121,57 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
             snapshot_totals["balance"] += balance
         context["latest_day_rows"] = latest_rows
         context["latest_day_totals"] = snapshot_totals
-        context["latest_day_label"] = max((r["date"] for r in latest_rows), default=None)
-        context["recent_deposits"] = list(
-            ShopDailyCash.objects.exclude(deposit_message="", after_business_message="")
-            .select_related("shop", "recorded_by")
-            .order_by("-cash_date", "-updated_at")[:OWNER_DEPOSIT_ROWS]
+        context["latest_day_label"] = latest_day_label
+        if latest_day_label and sale_dates:
+            older_sale_date = next(
+                (day for day in sale_dates if day < latest_day_label), None
+            )
+            newer_sale_date = next(
+                (day for day in sale_dates if day > latest_day_label), None
+            )
+        else:
+            older_sale_date = None
+            newer_sale_date = None
+        context["latest_day_older"] = older_sale_date
+        context["latest_day_newer"] = newer_sale_date
+        context["latest_day_min"] = sale_dates[-1] if sale_dates else None
+        context["latest_day_max"] = sale_dates[0] if sale_dates else None
+
+        message_dates = list(
+            ShopDailyCash.objects.exclude(
+                deposit_message="", after_business_message=""
+            )
+            .values_list("cash_date", flat=True)
+            .distinct()
+            .order_by("-cash_date")
         )
+        selected_message_date = _parse_date(self.request.GET.get("messages_date"))
+        if selected_message_date is None and message_dates:
+            selected_message_date = message_dates[0]
+        if selected_message_date and message_dates:
+            deposits = list(
+                ShopDailyCash.objects.filter(cash_date=selected_message_date)
+                .exclude(deposit_message="", after_business_message="")
+                .select_related("shop", "recorded_by")
+                .order_by("shop__name")
+            )
+            older_message_date = next(
+                (day for day in message_dates if day < selected_message_date), None
+            )
+            newer_message_date = next(
+                (day for day in message_dates if day > selected_message_date), None
+            )
+        else:
+            deposits = []
+            older_message_date = None
+            newer_message_date = None
+        context["recent_deposits"] = deposits
+        context["message_dates"] = message_dates
+        context["latest_message_date"] = message_dates[0] if message_dates else None
+        context["oldest_message_date"] = message_dates[-1] if message_dates else None
+        context["selected_message_date"] = selected_message_date
+        context["older_message_date"] = older_message_date
+        context["newer_message_date"] = newer_message_date
 
         given_out_today = []
         for sale in DailySale.objects.filter(sale_date=today).select_related(
@@ -1100,6 +1280,12 @@ class WorkerProfileView(OwnerRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         worker_rows, unassigned_workers = _worker_directory()
+        workers = [
+            worker
+            for row in worker_rows
+            for worker in row["workers"]
+        ] + unassigned_workers
+        _attach_worker_short_balances(workers)
         selected_shop = self._selected_shop()
         initial = {"assigned_shop": selected_shop.pk} if selected_shop else None
         context["worker_rows"] = worker_rows
@@ -1137,6 +1323,19 @@ class WorkerProfileUpdateView(OwnerRequiredMixin, TemplateView):
         worker = kwargs.get("worker") or self.get_worker()
         context["worker"] = worker
         context.setdefault("form", WorkerProfileForm(instance=worker))
+        context.setdefault(
+            "short_form",
+            ManagerShortForm(initial={"short_date": timezone.localdate()}),
+        )
+        context["shorts"] = ManagerShort.objects.filter(manager=worker).order_by(
+            "-short_date", "-created_at"
+        )[:20]
+        context["salary_records"] = ManagerSalaryRecord.objects.filter(
+            manager=worker
+        ).order_by("-salary_date", "-created_at")[:20]
+        context["short_balance"] = _manager_short_balance(worker)
+        context["daily_salary"] = DAILY_MANAGER_SALARY
+        context["max_short_deduction"] = MAX_DAILY_SHORT_DEDUCTION
         return context
 
     def post(self, request, *args, **kwargs):
@@ -1155,6 +1354,48 @@ class WorkerProfileUpdateView(OwnerRequiredMixin, TemplateView):
         return self.render_to_response(
             self.get_context_data(form=form, worker=worker)
         )
+
+
+class ManagerShortCreateView(OwnerRequiredMixin, View):
+    def post(self, request, pk, *args, **kwargs):
+        worker = get_object_or_404(
+            CustomUser, pk=pk, role=CustomUser.Role.MANAGER
+        )
+        form = ManagerShortForm(request.POST)
+        if form.is_valid():
+            if worker.assigned_shop_id is None:
+                messages.error(
+                    request,
+                    "Assign a shop to this manager before recording a short.",
+                )
+                return redirect("worker_profile_edit", pk=worker.pk)
+            short = form.save(commit=False)
+            short.manager = worker
+            short.shop = worker.assigned_shop
+            short.recorded_by = request.user
+            short.save()
+            messages.success(
+                request,
+                f"Recorded a KSh {short.amount:,.2f} short for "
+                f"{worker.get_full_name() or worker.username}.",
+            )
+            return redirect("worker_profile_edit", pk=worker.pk)
+        context = WorkerProfileUpdateView(
+            request=request,
+            kwargs={"pk": worker.pk},
+        ).get_context_data(short_form=form)
+        return render(request, "tracker/worker_profile_form.html", context, status=400)
+
+
+class ManagerShortDeleteView(OwnerRequiredMixin, View):
+    def post(self, request, pk, short_pk, *args, **kwargs):
+        short = get_object_or_404(
+            ManagerShort, pk=short_pk, manager_id=pk
+        )
+        label = short.manager.get_full_name() or short.manager.username
+        short.delete()
+        messages.success(request, f"Deleted the short entry for {label}.")
+        return redirect("worker_profile_edit", pk=pk)
 
 
 class WorkerProfileDeleteView(OwnerRequiredMixin, View):
@@ -1435,21 +1676,32 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
 
             if expense_items:
                 context["expense_rows"] = [
-                    {"description": description, "amount": _input_value(amount)}
+                    {
+                        "description": description,
+                        "amount": _input_value(amount),
+                        "source": ShopExpense.Source.MANUAL,
+                    }
                     for description, amount in expense_items
                 ]
                 raw_total = str(expense_amount)
             else:
                 raw_total = raw_expenses
             if raw_total is not None:
+                context["cash_manual_expenses"] = raw_total
                 context["cash_expenses"] = raw_total
                 raw = str(raw_total).strip()
                 if raw:
                     try:
                         parsed = Decimal(raw)
                         if parsed.is_finite():
-                            context["cash_expense_total"] = parsed
-                            cash_now = context["cash_cash"] - parsed - (
+                            total_expenses = parsed + context["auto_expense_total"]
+                            context["cash_expense_total"] = total_expenses
+                            context["cash_expenses"] = (
+                                format(total_expenses.normalize(), "f")
+                                if total_expenses
+                                else ""
+                            )
+                            cash_now = context["cash_cash"] - total_expenses - (
                                 cash_form.cleaned_data.get("bill_out") or Decimal("0.00")
                             ) + (cash_form.cleaned_data.get("bill_paid") or Decimal("0.00"))
                             context["cash_balance"] = cash_now.quantize(Decimal("0.01"))
@@ -1461,6 +1713,7 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
 
         # One transaction for the whole sheet: cash, every expense and every
         # product row, so a slow submit never leaves a half-written day behind.
+        salary_record = None
         with transaction.atomic():
             ShopDailyCash.objects.update_or_create(
                 shop=self.shop,
@@ -1474,7 +1727,11 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             )
 
             if expense_items:
-                ShopExpense.objects.filter(shop=self.shop, expense_date=day).delete()
+                ShopExpense.objects.filter(
+                    shop=self.shop,
+                    expense_date=day,
+                    source=ShopExpense.Source.MANUAL,
+                ).delete()
                 ShopExpense.objects.bulk_create(
                     [
                         ShopExpense(
@@ -1482,6 +1739,7 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                             expense_date=day,
                             description=description,
                             amount=amount,
+                            source=ShopExpense.Source.MANUAL,
                             recorded_by=request.user,
                         )
                         for description, amount in expense_items
@@ -1490,7 +1748,9 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             elif raw_expenses is not None:
                 existing_expenses = list(
                     ShopExpense.objects.filter(
-                        shop=self.shop, expense_date=day
+                        shop=self.shop,
+                        expense_date=day,
+                        source=ShopExpense.Source.MANUAL,
                     ).order_by("pk")
                 )
                 if existing_expenses:
@@ -1507,12 +1767,14 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                         expense_date=day,
                         description="Daily expenses",
                         amount=expense_amount,
+                        source=ShopExpense.Source.MANUAL,
                         recorded_by=request.user,
                     )
 
             sales = form.save(request.user)
+            salary_record = _sync_manager_salary(request.user, self.shop, day)
 
-        if sales or raw_expenses is not None or expense_items:
+        if sales or raw_expenses is not None or expense_items or salary_record:
             _save_shop_daily_profit(self.shop, day, request.user, create=False)
         for warning in form.warnings:
             messages.warning(request, warning)
@@ -1874,24 +2136,37 @@ class ShopProfitSheetView(OwnerRequiredMixin, ManagerShopAccessMixin, TemplateVi
                     sale.save()
 
                 for expense_day, amount in entries:
+                    auto_total = _money(
+                        ShopExpense.objects.filter(
+                            shop=self.shop,
+                            expense_date=expense_day,
+                        ).exclude(source=ShopExpense.Source.MANUAL)
+                        .aggregate(total=Sum("amount"))["total"]
+                    )
+                    manual_amount = max(amount - auto_total, Decimal("0.00"))
                     existing = list(
                         ShopExpense.objects.select_for_update()
-                        .filter(shop=self.shop, expense_date=expense_day)
+                        .filter(
+                            shop=self.shop,
+                            expense_date=expense_day,
+                            source=ShopExpense.Source.MANUAL,
+                        )
                         .order_by("pk")
                     )
                     if existing:
-                        existing[0].amount = amount
+                        existing[0].amount = manual_amount
                         existing[0].description = "Daily expenses"
                         existing[0].save(update_fields=["amount", "description"])
                         for extra in existing[1:]:
                             extra.amount = Decimal("0.00")
                             extra.save(update_fields=["amount"])
-                    elif amount > 0:
+                    elif manual_amount > 0:
                         ShopExpense.objects.create(
                             shop=self.shop,
                             expense_date=expense_day,
                             description="Daily expenses",
-                            amount=amount,
+                            amount=manual_amount,
+                            source=ShopExpense.Source.MANUAL,
                             recorded_by=request.user,
                         )
                 dates_to_calculate = set(dates)
@@ -1933,6 +2208,7 @@ class ShopProfitSheetView(OwnerRequiredMixin, ManagerShopAccessMixin, TemplateVi
                 expense_date=day,
                 description=description,
                 amount=amount,
+                source=ShopExpense.Source.MANUAL,
                 recorded_by=request.user,
             )
             self._save_daily_profit(day, request.user)
@@ -1946,7 +2222,10 @@ class ShopProfitSheetView(OwnerRequiredMixin, ManagerShopAccessMixin, TemplateVi
                 expense_id = None
             if expense_id is not None:
                 ShopExpense.objects.filter(
-                    pk=expense_id, shop=self.shop, expense_date=day
+                    pk=expense_id,
+                    shop=self.shop,
+                    expense_date=day,
+                    source=ShopExpense.Source.MANUAL,
                 ).delete()
                 self._save_daily_profit(day, request.user)
             messages.success(request, "Expense removed from this shop's profit sheet.")
@@ -4044,6 +4323,38 @@ class DismissStockAlertView(OwnerRequiredMixin, View):
         return redirect(request.POST.get("next") or reverse("stock_alerts"))
 
 
+class DismissAllStockAlertsView(OwnerRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        try:
+            selected_shop_id = int(request.POST.get("shop_id"))
+        except (TypeError, ValueError):
+            selected_shop_id = None
+        alerts = _opening_stock_alerts(limit=None)
+        if selected_shop_id:
+            alerts = [alert for alert in alerts if alert["shop"].pk == selected_shop_id]
+        records = [
+            DismissedStockAlert(
+                shop=alert["shop"],
+                product=alert["product"],
+                sale_date=alert["date"],
+                previous_date=alert["previous_date"],
+                opening_stock=alert["opening"],
+                previous_closing_stock=alert["previous"],
+                dismissed_by=request.user,
+            )
+            for alert in alerts
+        ]
+        if records:
+            DismissedStockAlert.objects.bulk_create(records, ignore_conflicts=True)
+            messages.success(
+                request,
+                f"{len(records)} stock alert{'' if len(records) == 1 else 's'} dismissed.",
+            )
+        else:
+            messages.info(request, "There are no stock alerts to dismiss.")
+        return redirect(request.POST.get("next") or reverse("stock_alerts"))
+
+
 class OwnerNotificationsReadView(OwnerRequiredMixin, View):
     def post(self, request, *args, **kwargs):
         OwnerNotification.objects.filter(is_read=False).update(is_read=True)
@@ -4120,9 +4431,20 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
                 if not err:
                     expense_items.append((description or "Expense", amount))
             if descriptions or amounts:
-                ShopExpense.objects.filter(shop=req_obj.shop, expense_date=day).delete()
+                ShopExpense.objects.filter(
+                    shop=req_obj.shop,
+                    expense_date=day,
+                    source=ShopExpense.Source.MANUAL,
+                ).delete()
                 ShopExpense.objects.bulk_create([
-                    ShopExpense(shop=req_obj.shop, expense_date=day, description=desc, amount=amt, recorded_by=req_obj.requested_by)
+                    ShopExpense(
+                        shop=req_obj.shop,
+                        expense_date=day,
+                        description=desc,
+                        amount=amt,
+                        source=ShopExpense.Source.MANUAL,
+                        recorded_by=req_obj.requested_by,
+                    )
                     for desc, amt in expense_items
                 ])
             elif raw_expenses is not None:
@@ -4131,7 +4453,9 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
                 )
                 existing_expenses = list(
                     ShopExpense.objects.filter(
-                        shop=req_obj.shop, expense_date=day
+                        shop=req_obj.shop,
+                        expense_date=day,
+                        source=ShopExpense.Source.MANUAL,
                     ).order_by("pk")
                 )
                 if existing_expenses:
@@ -4148,8 +4472,10 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
                         expense_date=day,
                         description="Daily expenses",
                         amount=expense_amount,
+                        source=ShopExpense.Source.MANUAL,
                         recorded_by=req_obj.requested_by,
                     )
+            _sync_manager_salary(req_obj.requested_by, req_obj.shop, day)
             _save_shop_daily_profit(req_obj.shop, day, req_obj.requested_by, create=False)
             req_obj.status = SheetEditRequest.Status.APPROVED
             req_obj.reviewed_by = request.user

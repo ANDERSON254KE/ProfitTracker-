@@ -26,8 +26,13 @@ from django.utils import timezone
 
 #: Every monetary amount is a non-negative two-decimal KSh value.
 MONEY_VALIDATORS = [MinValueValidator(Decimal("0.00"))]
+#: Expense rows may be negative for short recoveries only.
+SIGNED_MONEY_VALIDATORS = [MinValueValidator(Decimal("-999999999999.99"))]
 #: Additional stock may be negative: it records products given out that day.
 STOCK_MOVE_VALIDATORS = [MinValueValidator(Decimal("-999999999999.99"))]
+#: Permanent daily manager salary and maximum short recovery per salary day.
+DAILY_MANAGER_SALARY = Decimal("800.00")
+MAX_DAILY_SHORT_DEDUCTION = Decimal("300.00")
 
 
 class LocalDateField(models.DateField):
@@ -491,6 +496,11 @@ class DailySale(models.Model):
 class ShopExpense(models.Model):
     """An expense entered for one shop on a specific trading day."""
 
+    class Source(models.TextChoices):
+        MANUAL = "MANUAL", "Manual"
+        SALARY = "SALARY", "Salary"
+        SHORT_RECOVERY = "SHORT_RECOVERY", "Short recovery"
+
     shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="expenses")
     legacy_source_id = models.PositiveBigIntegerField(
         null=True, blank=True, unique=True, editable=False
@@ -498,7 +508,31 @@ class ShopExpense(models.Model):
     expense_date = LocalDateField("Expense Date", default=timezone.localdate, db_index=True)
     description = models.CharField("Description", max_length=200)
     amount = models.DecimalField(
-        "Amount", max_digits=14, decimal_places=2, validators=MONEY_VALIDATORS
+        "Amount",
+        max_digits=14,
+        decimal_places=2,
+        validators=SIGNED_MONEY_VALIDATORS,
+    )
+    source = models.CharField(
+        "Source",
+        max_length=20,
+        choices=Source.choices,
+        default=Source.MANUAL,
+        db_index=True,
+    )
+    manager = models.ForeignKey(
+        CustomUser,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="salary_expenses",
+    )
+    salary_record = models.ForeignKey(
+        "tracker.ManagerSalaryRecord",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="expense_rows",
     )
     recorded_by = models.ForeignKey(
         CustomUser, on_delete=models.PROTECT, related_name="recorded_expenses"
@@ -508,14 +542,126 @@ class ShopExpense(models.Model):
     class Meta:
         ordering = ["-expense_date", "-created_at"]
         indexes = [models.Index(fields=["shop", "-expense_date"], name="expense_shop_date_idx")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["salary_record", "source"],
+                condition=models.Q(salary_record__isnull=False),
+                name="unique_salary_expense_source",
+            )
+        ]
 
     @classmethod
     def total_for_day(cls, shop, day) -> Decimal:
         total = cls.objects.filter(shop=shop, expense_date=day).aggregate(total=Sum("amount"))["total"]
         return (total or Decimal("0.00")).quantize(Decimal("0.01"))
 
+    def clean(self):
+        super().clean()
+        if self.amount is None:
+            return
+        if self.source == self.Source.SHORT_RECOVERY:
+            if self.amount >= 0:
+                raise ValidationError(
+                    {"amount": "Short recovery rows must have a negative amount."}
+                )
+        elif self.amount < 0:
+            raise ValidationError(
+                {"amount": "Only short recovery rows may have a negative amount."}
+            )
+
     def __str__(self) -> str:
         return f"{self.description}: {self.amount} at {self.shop} on {self.expense_date}"
+
+
+class ManagerShort(models.Model):
+    """A dated amount the owner has paid on a manager's behalf."""
+
+    manager = models.ForeignKey(
+        CustomUser, on_delete=models.PROTECT, related_name="manager_shorts"
+    )
+    shop = models.ForeignKey(
+        Shop, on_delete=models.CASCADE, related_name="manager_shorts"
+    )
+    short_date = LocalDateField("Short Date", default=timezone.localdate, db_index=True)
+    amount = models.DecimalField(
+        "Amount", max_digits=14, decimal_places=2, validators=MONEY_VALIDATORS
+    )
+    note = models.CharField("Note", max_length=255, blank=True, default="")
+    recorded_by = models.ForeignKey(
+        CustomUser, on_delete=models.PROTECT, related_name="recorded_manager_shorts"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-short_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["manager", "-short_date"], name="short_manager_date_idx"),
+            models.Index(fields=["shop", "-short_date"], name="short_shop_date_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.manager} short {self.amount} on {self.short_date}"
+
+
+class ManagerSalaryRecord(models.Model):
+    """One manager's salary and short recovery for one submitted trading day."""
+
+    manager = models.ForeignKey(
+        CustomUser, on_delete=models.PROTECT, related_name="salary_records"
+    )
+    shop = models.ForeignKey(
+        Shop, on_delete=models.CASCADE, related_name="manager_salary_records"
+    )
+    salary_date = LocalDateField("Salary Date", default=timezone.localdate, db_index=True)
+    gross_salary = models.DecimalField(
+        "Gross Salary",
+        max_digits=14,
+        decimal_places=2,
+        default=DAILY_MANAGER_SALARY,
+        validators=MONEY_VALIDATORS,
+    )
+    short_deduction = models.DecimalField(
+        "Short Deduction",
+        max_digits=14,
+        decimal_places=2,
+        default=0,
+        validators=MONEY_VALIDATORS,
+    )
+    net_salary = models.DecimalField(
+        "Net Salary", max_digits=14, decimal_places=2, default=0
+    )
+    short_balance_before = models.DecimalField(
+        "Short Balance Before", max_digits=14, decimal_places=2, default=0
+    )
+    short_balance_after = models.DecimalField(
+        "Short Balance After", max_digits=14, decimal_places=2, default=0
+    )
+    recorded_by = models.ForeignKey(
+        CustomUser, on_delete=models.PROTECT, related_name="recorded_salary_records"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-salary_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["manager", "-salary_date"], name="sal_manager_date_idx"),
+            models.Index(fields=["shop", "-salary_date"], name="sal_shop_date_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["manager", "salary_date"],
+                name="unique_manager_salary_day",
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        self.net_salary = (
+            Decimal(self.gross_salary or 0) - Decimal(self.short_deduction or 0)
+        ).quantize(Decimal("0.01"))
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.manager} salary {self.salary_date}: {self.net_salary}"
 
 
 class ShopDailyCash(models.Model):

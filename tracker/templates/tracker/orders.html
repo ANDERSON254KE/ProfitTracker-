@@ -42,64 +42,41 @@
 
 <p class="mb-4 text-xs text-slate-500">
     Balance is the latest closing stock recorded on each shop's daily sheet.
+    Tap a shop card to see the products to buy.
 </p>
 
-<div class="space-y-4">
+<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     {% for group in order_groups %}
-    <section class="rounded-xl bg-white shadow">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
-            <div>
-                <h2 class="text-base font-semibold text-slate-900">{{ group.shop.name }}</h2>
-                <p class="text-xs text-slate-500">{{ group.shop.location|default:"—" }}</p>
+    <details class="group rounded-xl bg-white shadow">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
+            <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-base font-semibold text-slate-900">{{ group.shop.name }}</h2>
+                    <span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700">
+                        {{ group.count }} item{{ group.count|pluralize }}
+                    </span>
+                </div>
+                <p class="mt-0.5 text-xs text-slate-500">{{ group.shop.location|default:"—" }}</p>
             </div>
-            <div class="flex items-center gap-3">
-                <span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700">
-                    {{ group.count }} item{{ group.count|pluralize }}
-                </span>
-                <a href="{% url 'shop_detail' group.shop.pk %}"
-                   class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
-                    View shop →
-                </a>
-            </div>
+            <svg class="h-5 w-5 shrink-0 text-slate-400 transition-transform group-open:rotate-180"
+                 fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+            </svg>
+        </summary>
+        <div class="border-t border-slate-200 px-5 py-4">
+            <p class="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Products to buy</p>
+            <ul class="space-y-1.5">
+                {% for item in group.items %}
+                <li class="flex items-center gap-2 text-sm font-medium text-slate-800">
+                    <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"></span>
+                    {{ item.product.name }}
+                </li>
+                {% endfor %}
+            </ul>
         </div>
-        <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-slate-200 text-sm">
-                <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                    <tr>
-                        <th class="px-5 py-3 text-left font-semibold">Product</th>
-                        <th class="px-5 py-3 text-left font-semibold">Category</th>
-                        <th class="px-5 py-3 text-right font-semibold">Balance left</th>
-                        <th class="px-5 py-3 text-left font-semibold">Last stock update</th>
-                        <th class="px-5 py-3 text-right font-semibold">Cost price</th>
-                        <th class="px-5 py-3 text-right font-semibold">Selling price</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                    {% for item in group.items %}
-                    <tr class="hover:bg-slate-50">
-                        <td class="px-5 py-3 font-medium text-slate-900">{{ item.product.name }}</td>
-                        <td class="px-5 py-3 text-slate-600">{{ item.category }}</td>
-                        <td class="px-5 py-3 text-right">
-                            <span class="inline-flex min-w-[2.25rem] justify-center rounded-full px-2 py-0.5 text-sm font-bold
-                                         {% if item.balance <= 2 %}bg-rose-100 text-rose-700{% else %}bg-amber-100 text-amber-700{% endif %}">
-                                {{ item.balance|units }}
-                            </span>
-                        </td>
-                        <td class="px-5 py-3 text-slate-600 whitespace-nowrap">{{ item.sale_date|date:"D d M Y" }}</td>
-                        <td class="px-5 py-3 text-right tabular-nums text-slate-600">
-                            {% if item.cost_price is not None %}{{ item.cost_price|ksh }}{% else %}—{% endif %}
-                        </td>
-                        <td class="px-5 py-3 text-right tabular-nums text-slate-900">
-                            {% if item.selling_price is not None %}{{ item.selling_price|ksh }}{% else %}—{% endif %}
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </section>
+    </details>
     {% empty %}
-    <div class="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
+    <div class="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-sm lg:col-span-2">
         No 250ml or 750ml products have a balance of
         {{ order_min_balance|units }}–{{ order_max_balance|units }} right now.
     </div>

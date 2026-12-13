@@ -1,42 +1,158 @@
 {% extends "tracker/base.html" %}
+{% load money %}
 
-{% block title %}Edit {{ worker.get_full_name|default:worker.username }} · Empire{% endblock %}
+{% block title %}Edit {{ worker.get_full_name|default:worker.username }} - Empire{% endblock %}
 
 {% block content %}
 <div class="mb-6">
     <a href="{% url 'worker_profiles' %}" class="text-sm font-medium text-indigo-600 hover:text-indigo-500">
-        ← Worker profiles
+        &larr; Worker profiles
     </a>
     <h1 class="mt-2 text-2xl font-bold tracking-tight text-slate-900">
         Edit {{ worker.get_full_name|default:worker.username }}
     </h1>
     <p class="text-sm text-slate-500">
-        Change their shop, reset their password, or disable their access.
+        Change their shop, reset their password, manage their short, or disable their access.
     </p>
 </div>
 
-<section class="rounded-xl bg-white p-5 shadow sm:max-w-3xl">
-    <form method="post">
-        {% csrf_token %}
-        {% include "tracker/_worker_form_fields.html" %}
-        <div class="mt-5 flex flex-wrap items-center gap-3">
-            <button type="submit"
-                    class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
-                Save changes
-            </button>
-            <a href="{% url 'worker_profiles' %}"
-               class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
-                Cancel
-            </a>
-            <form method="post" action="{% url 'worker_profile_delete' worker.pk %}"
-                  onsubmit="return confirm('Delete this worker profile?');">
-                {% csrf_token %}
+<div class="space-y-6">
+    <section class="rounded-xl bg-white p-5 shadow sm:max-w-3xl">
+        <form method="post">
+            {% csrf_token %}
+            {% include "tracker/_worker_form_fields.html" %}
+            <div class="mt-5 flex flex-wrap items-center gap-3">
                 <button type="submit"
-                        class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 shadow-sm hover:bg-rose-100">
-                    Delete
+                        class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
+                    Save changes
                 </button>
-            </form>
+                <a href="{% url 'worker_profiles' %}"
+                   class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
+                    Cancel
+                </a>
+            </div>
+        </form>
+        <form method="post" action="{% url 'worker_profile_delete' worker.pk %}"
+              onsubmit="return confirm('Delete this worker profile?');"
+              class="mt-3 border-t border-slate-100 pt-3">
+            {% csrf_token %}
+            <button type="submit"
+                    class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 shadow-sm hover:bg-rose-100">
+                Delete profile
+            </button>
+        </form>
+    </section>
+
+    <section class="rounded-xl bg-white p-5 shadow sm:max-w-3xl">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <h2 class="text-base font-semibold text-slate-900">Salary &amp; short</h2>
+                <p class="mt-1 text-xs text-slate-500">
+                    Every submitted daily sheet earns {{ daily_salary|ksh }} before short recovery.
+                </p>
+            </div>
+            <span class="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+                Short: {{ short_balance|ksh }}
+            </span>
         </div>
-    </form>
-</section>
+
+        <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="rounded-lg bg-slate-50 p-3">
+                <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Daily salary</p>
+                <p class="mt-1 text-lg font-bold text-slate-900">{{ daily_salary|ksh }}</p>
+            </div>
+            <div class="rounded-lg bg-slate-50 p-3">
+                <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Maximum daily recovery</p>
+                <p class="mt-1 text-lg font-bold text-slate-900">{{ max_short_deduction|ksh }}</p>
+            </div>
+        </div>
+
+        <form method="post" action="{% url 'worker_short_add' worker.pk %}" class="mt-5">
+            {% csrf_token %}
+            <h3 class="text-sm font-semibold text-slate-900">Record a short</h3>
+            {% if short_form.non_field_errors %}
+            <div class="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                {{ short_form.non_field_errors }}
+            </div>
+            {% endif %}
+            <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label class="block">
+                    <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date</span>
+                    {{ short_form.short_date }}
+                    {% for error in short_form.short_date.errors %}
+                    <span class="mt-1 block text-xs text-rose-600">{{ error }}</span>
+                    {% endfor %}
+                </label>
+                <label class="block">
+                    <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Amount (KSh)</span>
+                    {{ short_form.amount }}
+                    {% for error in short_form.amount.errors %}
+                    <span class="mt-1 block text-xs text-rose-600">{{ error }}</span>
+                    {% endfor %}
+                </label>
+                <label class="block sm:col-span-2">
+                    <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Note</span>
+                    {{ short_form.note }}
+                    {% for error in short_form.note.errors %}
+                    <span class="mt-1 block text-xs text-rose-600">{{ error }}</span>
+                    {% endfor %}
+                </label>
+            </div>
+            <button type="submit"
+                    class="mt-3 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-rose-500">
+                Record short
+            </button>
+        </form>
+
+        <div class="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div>
+                <h3 class="text-sm font-semibold text-slate-900">Short history</h3>
+                <ul class="mt-2 divide-y divide-slate-100 text-sm">
+                    {% for short in shorts %}
+                    <li class="flex items-start justify-between gap-3 py-2">
+                        <div class="min-w-0">
+                            <p class="font-medium text-slate-800">{{ short.short_date|date:"d M Y" }} - {{ short.amount|ksh }}</p>
+                            {% if short.note %}
+                            <p class="truncate text-xs text-slate-500">{{ short.note }}</p>
+                            {% endif %}
+                        </div>
+                        <form method="post" action="{% url 'worker_short_delete' worker.pk short.pk %}"
+                              onsubmit="return confirm('Delete this short entry? Past salary records will not change.');">
+                            {% csrf_token %}
+                            <button type="submit" class="text-xs font-semibold text-rose-600 hover:text-rose-500">
+                                Delete
+                            </button>
+                        </form>
+                    </li>
+                    {% empty %}
+                    <li class="py-2 text-sm text-slate-400">No shorts recorded.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+
+            <div>
+                <h3 class="text-sm font-semibold text-slate-900">Salary history</h3>
+                <ul class="mt-2 divide-y divide-slate-100 text-sm">
+                    {% for record in salary_records %}
+                    <li class="py-2">
+                        <div class="flex items-center justify-between gap-3">
+                            <p class="font-medium text-slate-800">{{ record.salary_date|date:"d M Y" }}</p>
+                            <p class="font-semibold text-slate-900">{{ record.net_salary|ksh }}</p>
+                        </div>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Salary {{ record.gross_salary|ksh }}
+                            {% if record.short_deduction %}
+                            - recovery {{ record.short_deduction|ksh }}
+                            {% endif %}
+                            - short left {{ record.short_balance_after|ksh }}
+                        </p>
+                    </li>
+                    {% empty %}
+                    <li class="py-2 text-sm text-slate-400">No salary records yet.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+    </section>
+</div>
 {% endblock %}

@@ -31,6 +31,11 @@ urlpatterns = [
     path("owner/orders/", views.OrderListView.as_view(), name="orders"),
     path("owner/alerts/", views.StockAlertsView.as_view(), name="stock_alerts"),
     path("owner/alerts/dismiss/", views.DismissStockAlertView.as_view(), name="stock_alert_dismiss"),
+    path(
+        "owner/alerts/dismiss-all/",
+        views.DismissAllStockAlertsView.as_view(),
+        name="stock_alert_dismiss_all",
+    ),
     path("owner/notifications/read/", views.OwnerNotificationsReadView.as_view(), name="owner_notifications_read"),
     path("owner/notifications/count/", views.OwnerNotificationsCountView.as_view(), name="owner_notifications_count"),
     path("owner/sheet-requests/<int:pk>/<str:decision>/", views.ReviewSheetEditRequestView.as_view(), name="sheet_edit_request_review"),
@@ -40,6 +45,16 @@ urlpatterns = [
         "owner/profiles/<int:pk>/",
         views.WorkerProfileUpdateView.as_view(),
         name="worker_profile_edit",
+    ),
+    path(
+        "owner/profiles/<int:pk>/shorts/",
+        views.ManagerShortCreateView.as_view(),
+        name="worker_short_add",
+    ),
+    path(
+        "owner/profiles/<int:pk>/shorts/<int:short_pk>/delete/",
+        views.ManagerShortDeleteView.as_view(),
+        name="worker_short_delete",
     ),
     path(
         "owner/profiles/<int:pk>/delete/",

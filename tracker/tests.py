@@ -25,7 +25,12 @@ from django.utils import timezone
 
 from tracker.forms import DailySalesSheetForm
 from tracker.models import (
+    DAILY_MANAGER_SALARY,
+    MAX_DAILY_SHORT_DEDUCTION,
     DailySale,
+    DismissedStockAlert,
+    ManagerSalaryRecord,
+    ManagerShort,
     MasterProduct,
     Shop,
     ShopDailyCash,
@@ -36,7 +41,12 @@ from tracker.models import (
     StockAddition,
 )
 from tracker.templatetags.money import ksh, signed_ksh, units
-from tracker.views import _stock_batch_profit_rows, build_daily_sheet_context
+from tracker.views import (
+    _manager_short_balance,
+    _stock_batch_profit_rows,
+    _sync_manager_salary,
+    build_daily_sheet_context,
+)
 
 CustomUser = get_user_model()
 
@@ -646,6 +656,7 @@ class DailySaleCreateTests(BaseDataTestCase):
         self.assertEqual(sale.recorded_by, self.fig_manager)
         self.assertEqual(sale.units_sold, Decimal("4"))
         self.assertEqual(sale.profit, Decimal("400.00"))
+        self.assertFalse(ManagerSalaryRecord.objects.exists())
 
     def test_a_shop_in_the_post_cannot_override_the_managers_shop(self):
         self.client.force_login(self.fig_manager)
@@ -846,6 +857,52 @@ class DashboardAnalyticsTests(BaseDataTestCase):
         self.assertNotContains(response, 'id="manager-trend"')
         self.assertNotContains(response, "chart-manager-trend")
         self.assertNotContains(response, "Daily profit")
+
+
+class OrderListViewTests(BaseDataTestCase):
+    """The owner's re-order page groups low-stock products into shop cards."""
+
+    def setUp(self):
+        super().setUp()
+        for shop, product, total, closing in (
+            (self.fig_tree, self.gilbeys, Decimal("10"), Decimal("2")),
+            (self.fig_tree, self.blue_ice, Decimal("8"), Decimal("4")),
+            (self.empire, self.gilbeys, Decimal("9"), Decimal("3")),
+        ):
+            DailySale.objects.create(
+                shop=shop,
+                product=product,
+                total_stock=total,
+                closing_stock=closing,
+                recorded_by=(
+                    self.fig_manager
+                    if shop == self.fig_tree
+                    else self.empire_manager
+                ),
+            )
+
+    def test_shop_cards_expand_to_show_only_the_product_names(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("orders"))
+
+        self.assertEqual(response.status_code, 200)
+        groups = {group["shop"]: group for group in response.context["order_groups"]}
+        self.assertEqual(
+            [item["product"].name for item in groups[self.fig_tree]["items"]],
+            ["Blue Ice", "Gilbeys"],
+        )
+        self.assertEqual(
+            [item["product"].name for item in groups[self.empire]["items"]],
+            ["Gilbeys"],
+        )
+
+        content = response.content.decode()
+        self.assertIn("<details", content)
+        self.assertIn("Products to buy", content)
+        self.assertNotIn("Cost price", content)
+        self.assertNotIn("Selling price", content)
+        self.assertNotIn("Balance left", content)
+        self.assertNotIn("Last stock update", content)
 
 
 class ShopDetailViewTests(BaseDataTestCase):
@@ -2183,6 +2240,46 @@ class DailySalesSheetTests(BaseDataTestCase):
         self.assertEqual(alerts[0]["previous"], Decimal("6"))
         self.assertContains(page, "Stock count alerts")
 
+    def test_owner_can_dismiss_all_stock_alerts_at_once(self):
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        for shop, manager in (
+            (self.fig_tree, self.fig_manager),
+            (self.empire, self.empire_manager),
+        ):
+            DailySale.objects.create(
+                shop=shop,
+                product=self.gilbeys,
+                sale_date=yesterday,
+                opening_stock=Decimal("0"),
+                additional_stock=Decimal("10"),
+                total_stock=Decimal("10"),
+                closing_stock=Decimal("6"),
+                recorded_by=manager,
+            )
+            DailySale.objects.create(
+                shop=shop,
+                product=self.gilbeys,
+                sale_date=today,
+                opening_stock=Decimal("4"),
+                additional_stock=Decimal("6"),
+                total_stock=Decimal("10"),
+                closing_stock=Decimal("2"),
+                recorded_by=manager,
+            )
+
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("owner_dashboard"))
+        self.assertEqual(len(page.context["stock_alerts"]), 2)
+        response = self.client.post(
+            reverse("stock_alert_dismiss_all"),
+            {"next": reverse("owner_dashboard")},
+        )
+        self.assertRedirects(response, reverse("owner_dashboard"))
+        self.assertEqual(DismissedStockAlert.objects.count(), 2)
+        page = self.client.get(reverse("owner_dashboard"))
+        self.assertEqual(page.context["stock_alerts"], [])
+
     def test_a_whole_day_saves_in_one_submit(self):
         self.client.force_login(self.fig_manager)
         response = self.post_stock(
@@ -2224,7 +2321,11 @@ class DailySalesSheetTests(BaseDataTestCase):
         # the M-Pesa share is taken out.
         self.assertEqual(page.context["cash_total_sales"], Decimal("2200.00"))
         self.assertEqual(page.context["cash_cash"], Decimal("1900.00"))
-        self.assertEqual(page.context["cash_balance"], Decimal("1850.00"))
+        self.assertEqual(page.context["cash_expense_total"], DAILY_MANAGER_SALARY)
+        self.assertEqual(
+            page.context["cash_balance"],
+            Decimal("1900.00") - DAILY_MANAGER_SALARY - Decimal("50.00"),
+        )
 
     def test_deposit_message_is_saved_on_its_own(self):
         """The deposit note has its own submit and leaves the cash figures alone."""
@@ -2257,6 +2358,79 @@ class DailySalesSheetTests(BaseDataTestCase):
         page = self.client.get(reverse("owner_dashboard"))
         self.assertContains(page, "QGH7 Confirmed. Ksh500.00 sent to Shop.")
 
+    def test_message_section_shows_one_day_and_links_back_to_older_days(self):
+        today = timezone.localdate()
+        older = today - timedelta(days=2)
+        ShopDailyCash.objects.create(
+            shop=self.fig_tree,
+            cash_date=today,
+            deposit_message="Today deposit message",
+            recorded_by=self.fig_manager,
+        )
+        ShopDailyCash.objects.create(
+            shop=self.empire,
+            cash_date=older,
+            after_business_message="Older post-biashara message",
+            recorded_by=self.empire_manager,
+        )
+
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("owner_dashboard"))
+        self.assertEqual(page.context["selected_message_date"], today)
+        self.assertContains(page, "Today deposit message")
+        self.assertNotContains(page, "Older post-biashara message")
+        self.assertContains(page, f"?messages_date={older.isoformat()}")
+
+        older_page = self.client.get(
+            reverse("owner_dashboard"), {"messages_date": older.isoformat()}
+        )
+        self.assertEqual(older_page.context["selected_message_date"], older)
+        self.assertContains(older_page, "Older post-biashara message")
+        self.assertNotContains(older_page, "Today deposit message")
+
+    def test_latest_day_section_can_show_an_earlier_day(self):
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        for shop, manager in (
+            (self.fig_tree, self.fig_manager),
+            (self.empire, self.empire_manager),
+        ):
+            DailySale.objects.create(
+                shop=shop,
+                product=self.gilbeys,
+                sale_date=today,
+                opening_stock=Decimal("0"),
+                additional_stock=Decimal("10"),
+                total_stock=Decimal("10"),
+                closing_stock=Decimal("6"),
+                recorded_by=manager,
+            )
+        DailySale.objects.create(
+            shop=self.fig_tree,
+            product=self.gilbeys,
+            sale_date=yesterday,
+            opening_stock=Decimal("0"),
+            additional_stock=Decimal("6"),
+            total_stock=Decimal("6"),
+            closing_stock=Decimal("4"),
+            recorded_by=self.fig_manager,
+        )
+
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("owner_dashboard"))
+        self.assertEqual(page.context["latest_day_label"], today)
+        self.assertContains(page, f"?sales_date={yesterday.isoformat()}")
+
+        older_page = self.client.get(
+            reverse("owner_dashboard"), {"sales_date": yesterday.isoformat()}
+        )
+        self.assertEqual(older_page.context["latest_day_label"], yesterday)
+        rows = {row["shop"].pk: row for row in older_page.context["latest_day_rows"]}
+        self.assertEqual(set(rows), {self.fig_tree.pk})
+        self.assertEqual(rows[self.fig_tree.pk]["date"], yesterday)
+        self.assertEqual(rows[self.fig_tree.pk]["sales"], Decimal("1100.00"))
+        self.assertEqual(rows[self.fig_tree.pk]["profit"], Decimal("200.00"))
+
     def test_saving_the_sheet_keeps_the_deposit_message(self):
         """Re-submitting the daily sheet must not wipe the separate deposit note."""
         ShopDailyCash.objects.create(
@@ -2286,7 +2460,9 @@ class DailySalesSheetTests(BaseDataTestCase):
         )
 
         expense = ShopExpense.objects.get(
-            shop=self.fig_tree, expense_date=timezone.localdate()
+            shop=self.fig_tree,
+            expense_date=timezone.localdate(),
+            source=ShopExpense.Source.MANUAL,
         )
         self.assertEqual(expense.amount, Decimal("75.00"))
         self.assertEqual(expense.description, "Daily expenses")
@@ -2295,19 +2471,25 @@ class DailySalesSheetTests(BaseDataTestCase):
         page = self.client.get(reverse(self.SHEET))
         self.assertEqual(page.context["cash_total_sales"], Decimal("2200.00"))
         self.assertEqual(page.context["cash_cash"], Decimal("1900.00"))
-        self.assertEqual(page.context["cash_expense_total"], Decimal("75.00"))
-        self.assertEqual(page.context["cash_expenses"], "75")
-        self.assertEqual(page.context["cash_balance"], Decimal("1775.00"))
-        self.assertContains(page, "KSh 1,775.00")
+        self.assertEqual(page.context["cash_expense_total"], Decimal("875.00"))
+        self.assertEqual(page.context["cash_expenses"], "875")
+        self.assertEqual(page.context["cash_balance"], Decimal("975.00"))
+        self.assertContains(page, "KSh 975.00")
 
         payload["expenses"] = "25.00"
         self.client.post(reverse(self.SHEET), payload)
         expense.refresh_from_db()
         self.assertEqual(expense.amount, Decimal("25.00"))
-        self.assertEqual(ShopExpense.objects.filter(shop=self.fig_tree).count(), 1)
+        self.assertEqual(
+            ShopExpense.objects.filter(
+                shop=self.fig_tree,
+                source=ShopExpense.Source.MANUAL,
+            ).count(),
+            1,
+        )
         self.assertEqual(
             self.client.get(reverse(self.SHEET)).context["cash_balance"],
-            Decimal("1825.00"),
+            Decimal("1025.00"),
         )
 
     def test_multiple_named_expenses_are_saved_and_summed(self):
@@ -2324,7 +2506,9 @@ class DailySalesSheetTests(BaseDataTestCase):
         )
 
         expenses = ShopExpense.objects.filter(
-            shop=self.fig_tree, expense_date=timezone.localdate()
+            shop=self.fig_tree,
+            expense_date=timezone.localdate(),
+            source=ShopExpense.Source.MANUAL,
         ).order_by("description")
         self.assertEqual(expenses.count(), 2)
         self.assertEqual(
@@ -2333,8 +2517,8 @@ class DailySalesSheetTests(BaseDataTestCase):
         )
 
         page = self.client.get(reverse(self.SHEET))
-        self.assertEqual(page.context["cash_expense_total"], Decimal("25.50"))
-        self.assertEqual(page.context["cash_balance"], Decimal("1824.50"))
+        self.assertEqual(page.context["cash_expense_total"], Decimal("825.50"))
+        self.assertEqual(page.context["cash_balance"], Decimal("1024.50"))
         self.assertContains(page, "Transport")
         self.assertContains(page, "Snacks")
 
@@ -2505,8 +2689,16 @@ class DailySalesSheetTests(BaseDataTestCase):
         )
         cash = ShopDailyCash.objects.get(cash_date=yesterday)
         self.assertEqual(cash.mpesa, Decimal("300.00"))
-        expense = ShopExpense.objects.get(expense_date=yesterday)
+        expense = ShopExpense.objects.get(
+            expense_date=yesterday,
+            source=ShopExpense.Source.MANUAL,
+        )
         self.assertEqual(expense.amount, Decimal("75.00"))
+        salary = ManagerSalaryRecord.objects.get(
+            manager=self.fig_manager,
+            salary_date=yesterday,
+        )
+        self.assertEqual(salary.net_salary, DAILY_MANAGER_SALARY)
         self.assertFalse(
             ShopDailyProfit.objects.filter(
                 shop=self.fig_tree, profit_date=yesterday
@@ -2883,6 +3075,219 @@ class DailySalesSheetTests(BaseDataTestCase):
     def test_owner_is_refused_when_they_have_no_shop(self):
         self.client.force_login(self.owner)
         self.assertEqual(self.client.get(reverse(self.SHEET)).status_code, 403)
+
+
+class ManagerSalaryAndShortTests(BaseDataTestCase):
+    """Daily manager salary and dated short recovery."""
+
+    def post_sheet(self, day=None, **extra):
+        payload = {f"add_{self.gilbeys.pk}": "10", f"close_{self.gilbeys.pk}": "6"}
+        if day is not None:
+            payload["day"] = day.isoformat()
+        payload.update(extra)
+        return self.client.post(reverse("daily_sales_sheet"), payload)
+
+    def test_daily_sheet_creates_one_salary_and_stays_idempotent(self):
+        self.client.force_login(self.fig_manager)
+        self.assertRedirects(self.post_sheet(), reverse("daily_sales_sheet"))
+
+        salary = ManagerSalaryRecord.objects.get(manager=self.fig_manager)
+        self.assertEqual(salary.salary_date, timezone.localdate())
+        self.assertEqual(salary.gross_salary, DAILY_MANAGER_SALARY)
+        self.assertEqual(salary.short_deduction, Decimal("0.00"))
+        self.assertEqual(salary.net_salary, DAILY_MANAGER_SALARY)
+
+        self.post_sheet()
+        self.assertEqual(
+            ManagerSalaryRecord.objects.filter(manager=self.fig_manager).count(), 1
+        )
+        self.assertEqual(
+            ShopExpense.objects.filter(
+                source=ShopExpense.Source.SALARY,
+                manager=self.fig_manager,
+            ).count(),
+            1,
+        )
+
+    def test_cash_only_save_still_earns_the_salary(self):
+        self.client.force_login(self.fig_manager)
+        response = self.client.post(
+            reverse("daily_sales_sheet"), {"mpesa": "100"}
+        )
+        self.assertRedirects(response, reverse("daily_sales_sheet"))
+        self.assertFalse(DailySale.objects.exists())
+        self.assertTrue(
+            ManagerSalaryRecord.objects.filter(manager=self.fig_manager).exists()
+        )
+
+    def test_short_is_recovered_separately_and_capped_per_day(self):
+        start = timezone.localdate() - timedelta(days=6)
+        ManagerShort.objects.create(
+            manager=self.fig_manager,
+            shop=self.fig_tree,
+            short_date=start,
+            amount=Decimal("1000.00"),
+            note="Milk loss",
+            recorded_by=self.owner,
+        )
+
+        deductions = []
+        for offset in range(1, 5):
+            record = _sync_manager_salary(
+                self.fig_manager, self.fig_tree, start + timedelta(days=offset)
+            )
+            deductions.append(record.short_deduction)
+
+        self.assertEqual(
+            deductions,
+            [
+                MAX_DAILY_SHORT_DEDUCTION,
+                MAX_DAILY_SHORT_DEDUCTION,
+                MAX_DAILY_SHORT_DEDUCTION,
+                Decimal("100.00"),
+            ],
+        )
+        self.assertEqual(
+            ManagerSalaryRecord.objects.get(
+                manager=self.fig_manager,
+                salary_date=start + timedelta(days=1),
+            ).net_salary,
+            DAILY_MANAGER_SALARY - MAX_DAILY_SHORT_DEDUCTION,
+        )
+        self.assertEqual(_manager_short_balance(self.fig_manager), Decimal("0.00"))
+        recovery = ShopExpense.objects.filter(
+            manager=self.fig_manager,
+            source=ShopExpense.Source.SHORT_RECOVERY,
+        ).order_by("expense_date").first()
+        self.assertEqual(recovery.amount, -MAX_DAILY_SHORT_DEDUCTION)
+
+    def test_a_new_short_does_not_rewrite_an_existing_salary(self):
+        today = timezone.localdate()
+        salary = _sync_manager_salary(self.fig_manager, self.fig_tree, today)
+        self.assertEqual(salary.short_deduction, Decimal("0.00"))
+
+        ManagerShort.objects.create(
+            manager=self.fig_manager,
+            shop=self.fig_tree,
+            short_date=today,
+            amount=Decimal("500.00"),
+            recorded_by=self.owner,
+        )
+        same_day = _sync_manager_salary(self.fig_manager, self.fig_tree, today)
+        self.assertEqual(same_day.short_deduction, Decimal("0.00"))
+
+        tomorrow = _sync_manager_salary(
+            self.fig_manager, self.fig_tree, today + timedelta(days=1)
+        )
+        self.assertEqual(tomorrow.short_deduction, MAX_DAILY_SHORT_DEDUCTION)
+        self.assertEqual(
+            _manager_short_balance(self.fig_manager),
+            Decimal("500.00") - MAX_DAILY_SHORT_DEDUCTION,
+        )
+
+    def test_deleting_a_short_leaves_past_salary_frozen(self):
+        day = timezone.localdate() - timedelta(days=1)
+        short = ManagerShort.objects.create(
+            manager=self.fig_manager,
+            shop=self.fig_tree,
+            short_date=day - timedelta(days=1),
+            amount=Decimal("500.00"),
+            recorded_by=self.owner,
+        )
+        salary = _sync_manager_salary(self.fig_manager, self.fig_tree, day)
+        self.assertEqual(salary.short_deduction, MAX_DAILY_SHORT_DEDUCTION)
+
+        short.delete()
+        salary.refresh_from_db()
+        self.assertEqual(salary.short_deduction, MAX_DAILY_SHORT_DEDUCTION)
+        self.assertEqual(_manager_short_balance(self.fig_manager), Decimal("0.00"))
+        next_salary = _sync_manager_salary(
+            self.fig_manager, self.fig_tree, day + timedelta(days=1)
+        )
+        self.assertEqual(next_salary.short_deduction, Decimal("0.00"))
+
+    def test_shorts_do_not_cross_between_managers(self):
+        ManagerShort.objects.create(
+            manager=self.fig_manager,
+            shop=self.fig_tree,
+            short_date=timezone.localdate(),
+            amount=Decimal("900.00"),
+            recorded_by=self.owner,
+        )
+        record = _sync_manager_salary(
+            self.empire_manager, self.empire, timezone.localdate()
+        )
+        self.assertEqual(record.short_deduction, Decimal("0.00"))
+        self.assertEqual(
+            _manager_short_balance(self.empire_manager), Decimal("0.00")
+        )
+        self.assertEqual(
+            _manager_short_balance(self.fig_manager), Decimal("900.00")
+        )
+
+    def test_owner_can_add_and_delete_a_short_from_the_profile(self):
+        day = timezone.localdate() - timedelta(days=1)
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("worker_short_add", args=[self.fig_manager.pk]),
+            {
+                "short_date": day.isoformat(),
+                "amount": "450.00",
+                "note": "Missing stock",
+            },
+        )
+        self.assertRedirects(
+            response, reverse("worker_profile_edit", args=[self.fig_manager.pk])
+        )
+        short = ManagerShort.objects.get(manager=self.fig_manager)
+        self.assertEqual(short.shop, self.fig_tree)
+        self.assertEqual(short.recorded_by, self.owner)
+        self.assertEqual(short.note, "Missing stock")
+
+        page = self.client.get(
+            reverse("worker_profile_edit", args=[self.fig_manager.pk])
+        )
+        self.assertEqual(page.context["short_balance"], Decimal("450.00"))
+        self.assertContains(page, "Missing stock")
+
+        response = self.client.post(
+            reverse(
+                "worker_short_delete",
+                args=[self.fig_manager.pk, short.pk],
+            )
+        )
+        self.assertRedirects(
+            response, reverse("worker_profile_edit", args=[self.fig_manager.pk])
+        )
+        self.assertFalse(ManagerShort.objects.exists())
+
+    def test_future_short_is_rejected(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("worker_short_add", args=[self.fig_manager.pk]),
+            {
+                "short_date": (timezone.localdate() + timedelta(days=1)).isoformat(),
+                "amount": "450.00",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ManagerShort.objects.exists())
+
+    def test_manager_cannot_open_the_short_or_profile_editor(self):
+        self.client.force_login(self.fig_manager)
+        self.assertEqual(
+            self.client.get(
+                reverse("worker_profile_edit", args=[self.fig_manager.pk])
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("worker_short_add", args=[self.fig_manager.pk]),
+                {"short_date": timezone.localdate().isoformat(), "amount": "10"},
+            ).status_code,
+            403,
+        )
 
 
 class ShopPriceSheetCommandTests(BaseDataTestCase):

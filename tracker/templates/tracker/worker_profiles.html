@@ -1,4 +1,5 @@
 {% extends "tracker/base.html" %}
+{% load money %}
 
 {% block title %}Worker Profiles · Empire{% endblock %}
 
@@ -43,9 +44,12 @@
                         </span>
                     </p>
                     <p class="truncate text-xs text-slate-400">
-                        {% if worker.id_number %}ID {{ worker.id_number }} · {% endif %}
-                        {% if worker.residency %}{{ worker.residency }} · {% endif %}
+                        {% if worker.id_number %}ID {{ worker.id_number }} A� {% endif %}
+                        {% if worker.residency %}{{ worker.residency }} A� {% endif %}
                         {% if worker.guardian_name %}Emergency: {{ worker.guardian_name }}{% endif %}
+                    </p>
+                    <p class="mt-1 text-xs font-medium {% if worker.short_balance > 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
+                        Short: {{ worker.short_balance|ksh }}
                     </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-3">
