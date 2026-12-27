@@ -26,7 +26,6 @@ from .models import (
     Shop,
     ShopDailyCash,
     ShopProduct,
-    StockAddition,
 )
 
 #: Upper bound on products in one sheet submission, so a crafted POST cannot ask
@@ -197,6 +196,18 @@ class DailySalesSheetForm(forms.Form):
     CLOSING_PREFIX = "close_"
     NOTE_PREFIX = "note_"
 
+    #: Who actually worked the day, when someone else submits their sheet.
+    #: Blank means "me, the submitter" (see :meth:`worked_by_user`): salary
+    #: and short recovery follow this person, while sale rows keep the
+    #: submitter as ``recorded_by`` for audit. The template only shows the
+    #: picker when the shop has more than one manager login.
+    worked_by = forms.ModelChoiceField(
+        queryset=CustomUser.objects.none(),
+        required=False,
+        label="Who worked today?",
+        empty_label="Me (I worked today)",
+    )
+
     def __init__(self, *args, shop=None, openings=None, day=None, **kwargs):
         """Scope the sheet to ``shop``'s active range.
 
@@ -210,6 +221,19 @@ class DailySalesSheetForm(forms.Form):
         self.day = day or timezone.localdate()
         self.warnings = []
         super().__init__(*args, **kwargs)
+        # Only this shop's own managers may be declared as the worker, so a
+        # crafted POST cannot pay a manager from another branch.
+        self.fields["worked_by"].queryset = (
+            CustomUser.objects.filter(
+                role=CustomUser.Role.MANAGER, assigned_shop=shop, is_active=True
+            ).order_by("id")
+            if shop is not None
+            else CustomUser.objects.none()
+        )
+
+    def worked_by_user(self, recorder):
+        """Return the declared worker, falling back to the submitter."""
+        return self.cleaned_data.get("worked_by") or recorder
 
     @staticmethod
     def _parse(raw, allow_negative=False):
@@ -553,64 +577,6 @@ class ShopPricingForm(forms.Form):
             return Decimal(str(raw).strip())
         except (InvalidOperation, TypeError, ValueError):
             return None
-
-
-class StockAdditionForm(forms.ModelForm):
-    """Record stock that arrived but never went through a daily stock sheet.
-
-    The shop and product are both chosen freely here because the owner is
-    correcting history for any branch; :meth:`StockAddition.clean` rejects a
-    product the chosen shop does not stock.
-    """
-
-    class Meta:
-        model = StockAddition
-        fields = ["shop", "product", "added_on", "quantity"]
-        widgets = {
-            "shop": forms.Select(
-                attrs={
-                    "class": (
-                        "rounded-lg border border-slate-300 bg-white px-3 py-2.5 "
-                        "text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                    )
-                }
-            ),
-            "product": forms.Select(
-                attrs={
-                    "class": (
-                        "min-w-[16rem] rounded-lg border border-slate-300 bg-white px-3 py-2.5 "
-                        "text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                    )
-                }
-            ),
-            "added_on": forms.DateInput(
-                attrs={
-                    "type": "date",
-                    "class": (
-                        "rounded-lg border border-slate-300 bg-white px-3 py-2.5 "
-                        "text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                    ),
-                }
-            ),
-            "quantity": forms.NumberInput(
-                attrs={
-                    "step": "1",
-                    "min": "0.01",
-                    "class": (
-                        "w-28 rounded-lg border border-slate-300 bg-white px-3 py-2.5 "
-                        "text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                    ),
-                }
-            ),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["shop"].queryset = Shop.objects.all()
-        self.fields["product"].queryset = MasterProduct.objects.all()
-        self.fields["product"].label_from_instance = lambda product: (
-            f"{product.name} ({product.category})" if product.category else product.name
-        )
 
 
 class ManagerShortForm(forms.ModelForm):

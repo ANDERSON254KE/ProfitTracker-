@@ -11,10 +11,67 @@
     </div>
 </div>
 
-<div class="mb-6 grid gap-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+
+{# ---- All-time summary (moved from the owner dashboard) ---- #}
+<section class="mb-6">
+<div class="mb-4">
+    <h2 class="text-base font-semibold text-slate-900">All-time summary</h2>
+    <p class="text-xs text-slate-500">Lifetime totals and charts, across every shop. Not affected by the report dates below.</p>
+</div>
+{# ---- Summary cards ---- #}
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="rounded-xl bg-white p-5 shadow">
+        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Profit (all shops)</p>
+        <p class="mt-2 text-3xl font-bold {% if total_profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
+            {{ total_profit|ksh }}
+        </p>
+    </div>
+    <div class="rounded-xl bg-white p-5 shadow">
+        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Profit — Last 7 Days</p>
+        <p class="mt-2 text-3xl font-bold {% if week_profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
+            {{ week_profit|ksh }}
+        </p>
+    </div>
+    <div class="rounded-xl bg-white p-5 shadow">
+        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Units Sold</p>
+        <p class="mt-2 text-3xl font-bold text-slate-900">{{ total_units|units }}</p>
+    </div>
+    <div class="rounded-xl bg-white p-5 shadow">
+        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Revenue</p>
+        <p class="mt-2 text-3xl font-bold text-slate-900">{{ total_revenue|ksh }}</p>
+    </div>
+</div>
+
+{# ---- Charts ---- #}
+<div class="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div class="rounded-xl bg-white p-5 shadow">
+        <h2 class="text-base font-semibold text-slate-900">Profit by shop — all time</h2>
+        <p class="text-xs text-slate-500">Compare each branch's lifetime profit</p>
+        <div class="mt-4 h-72"><canvas id="chart-shop-profit"></canvas></div>
+    </div>
+    <div class="rounded-xl bg-white p-5 shadow">
+        <h2 class="text-base font-semibold text-slate-900">Profit share by shop</h2>
+        <p class="text-xs text-slate-500">Share of total profit</p>
+        <div class="mt-4 h-72"><canvas id="chart-shop-share"></canvas></div>
+    </div>
+    <div class="rounded-xl bg-white p-5 shadow lg:col-span-2">
+        <h2 class="text-base font-semibold text-slate-900">Daily profit by shop — last 30 days</h2>
+        <p class="text-xs text-slate-500">One line per branch</p>
+        <div class="mt-4 h-80"><canvas id="chart-trend"></canvas></div>
+    </div>
+    <div class="rounded-xl bg-white p-5 shadow lg:col-span-2">
+        <h2 class="text-base font-semibold text-slate-900">Top products by profit — all time</h2>
+        <p class="text-xs text-slate-500">Across every shop</p>
+        <div class="mt-4 h-96"><canvas id="chart-top-products"></canvas></div>
+    </div>
+</div>
+{{ analytics|json_script:"owner-analytics" }}
+</section>
+
+<div class="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
     <div>
         <h2 class="text-base font-semibold text-slate-900">Product sales filter</h2>
-        <p class="mt-1 text-sm text-slate-500">Search for the products you want, add them to the filter list, choose shops, then preview or download the same daily rows.</p>
+        <p class="mt-1 text-sm text-slate-500">Search for the products you want, add them to the filter list, choose shops, then download the matching daily rows.</p>
         <form id="reportFilterForm" method="get" action="{% url 'product_report' %}" class="mt-4 space-y-3">
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div>
@@ -75,217 +132,9 @@
             {% endfor %}
         </div>
     </div>
-    <div class="flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-        <div>
-            <h2 class="text-base font-semibold text-slate-900">Daily profit sheet</h2>
-            <p class="mt-1 text-sm text-slate-500">Choose a shop to enter products sold and expenses.</p>
-        </div>
-        <form method="get" action="{% url 'product_report' %}" class="flex flex-wrap items-end gap-2">
-            <div>
-                <label for="profitSheetShop" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Shop</label>
-                <select id="profitSheetShop" name="open_sheet_shop" required
-                        class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-                    <option value="" disabled selected>Select a shop</option>
-                    {% for shop in all_shops %}<option value="{{ shop.pk }}">{{ shop.name }}</option>{% endfor %}
-                </select>
-            </div>
-            <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">Open</button>
-        </form>
-    </div>
 </div>
 
-<section class="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-    <div class="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 px-5 py-4">
-        <div>
-            <h2 class="text-base font-semibold text-slate-900">Daily sales preview</h2>
-            <p class="mt-1 text-sm text-slate-500">
-                {{ profit_start_date }} to {{ profit_end_date }} ·
-                {% if selected_report_shops %}{{ selected_report_shops|length }} selected shop{{ selected_report_shops|length|pluralize }}{% else %}All shops{% endif %} ·
-                {% if selected_products %}{{ selected_products|length }} selected product{{ selected_products|length|pluralize }}{% elif product_query %}Search: {{ product_query }}{% else %}All products{% endif %}
-            </p>
-        </div>
-        <div class="flex flex-wrap gap-2">
-            <button type="submit" form="reportFilterForm" formaction="{% url 'product_report_csv' %}" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100">Download CSV</button>
-            <button type="submit" form="reportFilterForm" formaction="{% url 'all_shops_profit_workbook' %}" class="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-600">Download workbook</button>
-        </div>
-    </div>
-    <div class="grid gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 sm:grid-cols-3">
-        <div><p class="text-xs uppercase tracking-wide text-slate-500">Units Sold</p><p class="text-lg font-semibold text-slate-900">{{ daily_totals.units|units }}</p></div>
-        <div><p class="text-xs uppercase tracking-wide text-slate-500">Revenue</p><p class="text-lg font-semibold text-slate-900">{{ daily_totals.revenue|ksh }}</p></div>
-        <div><p class="text-xs uppercase tracking-wide text-slate-500">Profit</p><p class="text-lg font-semibold {% if daily_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ daily_totals.profit|ksh }}</p></div>
-    </div>
-    <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-sm">
-            <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
-                <th class="px-3 py-2 text-left">Date</th><th class="px-3 py-2 text-left">Shop</th><th class="px-3 py-2 text-left">Product</th><th class="px-3 py-2 text-left">Category</th><th class="px-3 py-2 text-right">Units</th><th class="px-3 py-2 text-right">Revenue</th><th class="px-3 py-2 text-right">Profit</th>
-            </tr></thead>
-            <tbody class="divide-y divide-slate-100">
-                {% for row in daily_preview %}
-                <tr>
-                    <td class="whitespace-nowrap px-3 py-2">{{ row.sale_date|date:"Y-m-d" }}</td>
-                    <td class="px-3 py-2">{{ row.shop_name }}</td>
-                    <td class="px-3 py-2 font-medium">{{ row.product_name }}</td>
-                    <td class="px-3 py-2 text-slate-500">{{ row.product_category|default:"—" }}</td>
-                    <td class="px-3 py-2 text-right">{{ row.units|units }}</td>
-                    <td class="px-3 py-2 text-right">{{ row.revenue|ksh }}</td>
-                    <td class="px-3 py-2 text-right font-semibold {% if row.profit < 0 %}text-rose-600{% elif row.profit > 0 %}text-emerald-600{% else %}text-slate-400{% endif %}">{{ row.profit|ksh }}</td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="7" class="px-3 py-5 text-center text-slate-500">No sales match these filters.</td></tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% if daily_count > report_preview_limit %}
-    <p class="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">Showing the first {{ report_preview_limit }} of {{ daily_count }} rows. The downloads contain all {{ daily_count }} rows.</p>
-    {% else %}
-    <p class="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">{{ daily_count }} row{{ daily_count|pluralize }} in this preview.</p>
-    {% endif %}
-</section>
 
-<section class="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-    <div class="border-b border-slate-200 px-5 py-4">
-        <h2 class="text-base font-semibold text-slate-900">Stock added → profit to date</h2>
-        <p class="mt-1 text-sm text-slate-500">For every stock addition in the range, how much of that product the shop has sold since the day it was added up to {{ stock_today }}, and the profit those sales made. Open "Sold since" to see each day's sales.</p>
-    </div>
-    <form method="get" action="{% url 'product_report' %}" class="flex flex-wrap items-end gap-3 border-b border-slate-200 px-5 py-4">
-        <input type="hidden" name="start_date" value="{{ profit_start_date }}">
-        <input type="hidden" name="end_date" value="{{ profit_end_date }}">
-        {% for shop in selected_report_shops %}<input type="hidden" name="report_shops" value="{{ shop.pk }}">{% endfor %}
-        {% if product_query %}<input type="hidden" name="product" value="{{ product_query }}">{% endif %}
-        {% for pid in selected_product_ids %}<input type="hidden" name="products" value="{{ pid }}">{% endfor %}
-        <div>
-            <label for="stockStartDate" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Stock added from</label>
-            <input id="stockStartDate" name="stock_start_date" type="date" value="{{ stock_start_date }}" required
-                   class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-        </div>
-        <div>
-            <label for="stockEndDate" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">To</label>
-            <input id="stockEndDate" name="stock_end_date" type="date" value="{{ stock_end_date }}" required
-                   class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-        </div>
-        <div>
-            <label for="stockShop" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Shop</label>
-            <select id="stockShop" name="stock_shop"
-                    class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-                <option value="">All shops</option>
-                {% for shop in all_shops %}<option value="{{ shop.pk }}"{% if stock_shop_filter == shop.pk|stringformat:"d" %} selected{% endif %}>{{ shop.name }}</option>{% endfor %}
-            </select>
-        </div>
-        <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">Apply</button>
-        <p class="text-xs text-slate-500">Default: this month's additions to today.</p>
-    </form>
-    <form method="post" action="{% url 'product_report' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}"
-          class="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-4">
-        {% csrf_token %}
-        <input type="hidden" name="stock_start_date" value="{{ stock_start_date }}">
-        <input type="hidden" name="stock_end_date" value="{{ stock_end_date }}">
-        <input type="hidden" name="stock_shop" value="{{ stock_shop_filter }}">
-        <p class="w-full text-xs font-semibold uppercase tracking-wide text-slate-500">Add stock that was never entered on a daily sheet</p>
-        <div>
-            <label for="{{ stock_form.shop.id_for_label }}" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Shop</label>
-            {{ stock_form.shop }}
-        </div>
-        <div>
-            <label for="{{ stock_form.product.id_for_label }}" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Product</label>
-            {{ stock_form.product }}
-        </div>
-        <div>
-            <label for="{{ stock_form.added_on.id_for_label }}" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Arrived on</label>
-            {{ stock_form.added_on }}
-        </div>
-        <div>
-            <label for="{{ stock_form.quantity.id_for_label }}" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Units</label>
-            {{ stock_form.quantity }}
-        </div>
-        <button type="submit" class="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">Add stock</button>
-        <p class="w-full text-xs text-slate-500">Only stock the shop's price list carries can be added. Sales are matched from the "arrived on" date onwards.</p>
-    </form>
-    {% if stock_form.errors %}
-    <div class="border-b border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-700">
-        {% for field, errors in stock_form.errors.items %}{% for error in errors %}<p>{{ error }}</p>{% endfor %}{% endfor %}
-    </div>
-    {% endif %}
-    <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-sm">
-            <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                    <th class="px-5 py-3 text-left font-semibold">Added On</th>
-                    <th class="px-5 py-3 text-left font-semibold">Shop</th>
-                    <th class="px-5 py-3 text-left font-semibold">Product</th>
-                    <th class="px-5 py-3 text-right font-semibold">Units Added</th>
-                    <th class="px-5 py-3 text-right font-semibold">Sold Since</th>
-                    <th class="px-5 py-3 text-right font-semibold">Left</th>
-                    <th class="px-5 py-3 text-right font-semibold">Revenue Since</th>
-                    <th class="px-5 py-3 text-right font-semibold">Profit Since</th>
-                    <th class="px-5 py-3 text-right font-semibold">Profit / Unit</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-                {% for row in stock_rows %}
-                <tr class="hover:bg-slate-50">
-                    <td class="whitespace-nowrap px-5 py-3 text-slate-700">{{ row.date|date:"Y-m-d" }}<span class="block text-xs text-slate-400">{{ row.days }} day{{ row.days|pluralize }}</span></td>
-                    <td class="px-5 py-3 text-slate-700">{{ row.shop.name }}</td>
-                    <td class="px-5 py-3 font-medium text-slate-900">{{ row.product.name }}{% if row.product.category %}<span class="block text-xs font-normal text-slate-500">{{ row.product.category }}</span>{% endif %}
-                        {% if row.source == "manual" %}
-                        <form method="post" action="{% url 'product_report' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="mt-1 flex items-center gap-2">
-                            {% csrf_token %}
-                            <input type="hidden" name="delete_stock_addition" value="{{ row.pk }}">
-                            <input type="hidden" name="stock_start_date" value="{{ stock_start_date }}">
-                            <input type="hidden" name="stock_end_date" value="{{ stock_end_date }}">
-                            <input type="hidden" name="stock_shop" value="{{ stock_shop_filter }}">
-                            <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">Manual</span>
-                            <button type="submit" class="text-[11px] font-medium text-rose-600 hover:text-rose-500">Remove</button>
-                        </form>
-                        {% endif %}
-                    </td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ row.added|units }}</td>
-                    <td class="px-5 py-3 text-right text-slate-900">
-                        {% if row.daily %}
-                        <details class="group">
-                            <summary class="cursor-pointer list-none font-medium text-indigo-600 hover:text-indigo-500">{{ row.sold|units }}<span class="block text-[10px] font-normal text-slate-400">per day</span></summary>
-                            <div class="mt-2 space-y-1 rounded-lg bg-slate-50 p-2 text-left text-xs">
-                                {% for day in row.daily %}
-                                <div class="flex items-center justify-between gap-3 whitespace-nowrap">
-                                    <span class="text-slate-500">{{ day.date|date:"M j" }}</span>
-                                    <span class="font-medium text-slate-800">{{ day.units|units }} u</span>
-                                    <span class="{% if day.profit < 0 %}text-rose-600{% elif day.profit > 0 %}text-emerald-600{% else %}text-slate-400{% endif %}">{{ day.profit|ksh }}</span>
-                                </div>
-                                {% endfor %}
-                            </div>
-                        </details>
-                        {% else %}{{ row.sold|units }}{% endif %}
-                    </td>
-                    <td class="px-5 py-3 text-right text-slate-900">{{ row.remaining|units }}</td>
-                    <td class="px-5 py-3 text-right text-slate-700">{{ row.revenue|ksh }}</td>
-                    <td class="px-5 py-3 text-right font-semibold {% if row.profit < 0 %}text-rose-600{% elif row.profit > 0 %}text-emerald-600{% else %}text-slate-400{% endif %}">{{ row.profit|ksh }}</td>
-                    <td class="px-5 py-3 text-right text-slate-700">{{ row.unit_profit|ksh }}</td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="9" class="px-5 py-6 text-center text-slate-500">No stock was added between {{ stock_start_date }} and {{ stock_end_date }}.</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-            {% if stock_rows %}
-            <tfoot class="border-t-2 border-slate-300 bg-slate-50">
-                <tr>
-                    <td colspan="3" class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Totals<span class="block font-normal normal-case text-slate-400">{{ stock_rows|length }} row{{ stock_rows|length|pluralize }}, sum of the rows above</span></td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ stock_totals.added|units }}</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ stock_totals.sold|units }}</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ stock_totals.remaining|units }}</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ stock_totals.revenue|ksh }}</td>
-                    <td class="px-5 py-3 text-right font-semibold {% if stock_totals.profit < 0 %}text-rose-600{% elif stock_totals.profit > 0 %}text-emerald-600{% else %}text-slate-400{% endif %}">{{ stock_totals.profit|ksh }}</td>
-                    <td class="px-5 py-3 text-right font-semibold text-slate-900">{{ stock_totals.unit_profit|ksh }}</td>
-                </tr>
-            </tfoot>
-            {% endif %}
-        </table>
-    </div>
-    <p class="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
-        "Sold since" and "Profit since" count every sale of that product in that shop from the addition date to today, including stock that was already on the shelf. Rows for the same product and shop therefore overlap, and the totals line adds the rows as shown — a product added twice in the range has its sales counted once per addition. Profit / Unit in the totals is total profit divided by total units sold. Rows added by hand are marked "Manual" and can be removed.
-    </p>
-</section>
 
 <div class="overflow-hidden rounded-xl bg-white shadow">
     <div class="overflow-x-auto">
@@ -345,6 +194,133 @@
         </table>
     </div>
 </div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function () {
+    var payloadEl = document.getElementById('owner-analytics');
+    if (!payloadEl || typeof Chart === 'undefined') return;
+    var A = JSON.parse(payloadEl.textContent);
+    var PALETTE = ['#4f46e5', '#16a34a', '#d97706', '#0891b2', '#dc2626',
+                   '#9333ea', '#65a30d', '#0e7490', '#be123c', '#7c3aed'];
+    var GRID = 'rgba(24, 24, 27, .07)';
+
+    Chart.defaults.font.family = "Inter, system-ui, sans-serif";
+    Chart.defaults.color = '#64748b';
+
+    function money(v) {
+        return 'KSh ' + Number(v).toLocaleString('en-KE', {
+            minimumFractionDigits: 2, maximumFractionDigits: 2
+        });
+    }
+
+    var hasShopProfit = A.shop_profits.labels.some(function (v) { return v > 0; });
+
+    new Chart(document.getElementById('chart-shop-profit'), {
+        type: 'bar',
+        data: {
+            labels: A.shop_profits.labels,
+            datasets: [{
+                label: 'Profit',
+                data: A.shop_profits.values,
+                backgroundColor: A.shop_profits.labels.map(function (_, i) {
+                    return PALETTE[i % PALETTE.length];
+                }),
+                borderRadius: 6, maxBarThickness: 46
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: function (c) { return ' ' + money(c.parsed.y); } } }
+            },
+            scales: {
+                x: { grid: { display: false }, border: { display: false } },
+                y: { grid: { color: GRID }, border: { display: false },
+                     ticks: { callback: function (v) { return 'KSh ' + Number(v).toLocaleString(); } } }
+            }
+        }
+    });
+
+    if (hasShopProfit) {
+        new Chart(document.getElementById('chart-shop-share'), {
+            type: 'doughnut',
+            data: {
+                labels: A.shop_profits.labels,
+                datasets: [{
+                    data: A.shop_profits.values,
+                    backgroundColor: A.shop_profits.labels.map(function (_, i) {
+                        return PALETTE[i % PALETTE.length];
+                    }),
+                    borderColor: '#ffffff', borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false, cutout: '58%',
+                plugins: {
+                    legend: { position: 'right', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, font: { size: 11 } } },
+                    tooltip: { callbacks: { label: function (c) { return ' ' + money(c.parsed); } } }
+                }
+            }
+        });
+    }
+
+    new Chart(document.getElementById('chart-trend'), {
+        type: 'line',
+        data: {
+            labels: A.trend.labels,
+            datasets: A.trend.datasets.map(function (s, i) {
+                return {
+                    label: s.label, data: s.data,
+                    borderColor: PALETTE[i % PALETTE.length],
+                    backgroundColor: PALETTE[i % PALETTE.length],
+                    borderWidth: 2, tension: .35, pointRadius: 2, pointHoverRadius: 5
+                };
+            })
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, font: { size: 11 } } },
+                tooltip: { callbacks: { label: function (c) { return ' ' + c.dataset.label + ': ' + money(c.parsed.y); } } }
+            },
+            scales: {
+                x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 15 } },
+                y: { grid: { color: GRID }, border: { display: false },
+                     ticks: { callback: function (v) { return 'KSh ' + Number(v).toLocaleString(); } } }
+            }
+        }
+    });
+
+    if (A.top_products.labels.length) {
+        new Chart(document.getElementById('chart-top-products'), {
+            type: 'bar',
+            data: {
+                labels: A.top_products.labels,
+                datasets: [{
+                    label: 'Profit',
+                    data: A.top_products.values,
+                    backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 26
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false, indexAxis: 'y',
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { callbacks: { label: function (c) { return ' ' + money(c.parsed.x); } } }
+                },
+                scales: {
+                    x: { grid: { color: GRID }, border: { display: false },
+                         ticks: { callback: function (v) { return 'KSh ' + Number(v).toLocaleString(); } } },
+                    y: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 } } }
+                }
+            }
+        });
+    }
+})();
+</script>
 
 <script>
 (function () {

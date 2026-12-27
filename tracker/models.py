@@ -33,6 +33,10 @@ STOCK_MOVE_VALIDATORS = [MinValueValidator(Decimal("-999999999999.99"))]
 #: Permanent daily manager salary and maximum short recovery per salary day.
 DAILY_MANAGER_SALARY = Decimal("800.00")
 MAX_DAILY_SHORT_DEDUCTION = Decimal("300.00")
+#: Money columns every sales aggregate sums. Carrying them in the
+#: :class:`DailySale` indexes below turns the dashboard/report totals into
+#: index-only scans on Postgres instead of one heap fetch per row.
+DAILY_SALE_SUM_COLUMNS = ("profit", "total_revenue", "total_cost", "units_sold")
 
 
 class LocalDateField(models.DateField):
@@ -243,7 +247,9 @@ class DailySale(models.Model):
     product = models.ForeignKey(
         MasterProduct, on_delete=models.PROTECT, related_name="daily_sales"
     )
-    sale_date = LocalDateField("Sale Date", default=timezone.localdate, db_index=True)
+    # No db_index=True: the (sale_date, shop, product) index in Meta serves
+    # every sale_date lookup as its leading column.
+    sale_date = LocalDateField("Sale Date", default=timezone.localdate)
     is_profit_sheet_entry = models.BooleanField(
         "Profit Sheet Entry",
         default=False,
@@ -324,15 +330,31 @@ class DailySale(models.Model):
 
     class Meta:
         ordering = ["-sale_date", "-id"]
+        # Covering indexes shaped for the queries the app actually runs:
+        # lifetime/30-day sums grouped by shop (leading shop), date-range
+        # report rows grouped by shop+product (leading sale_date), per
+        # shop+product history and stock-batch lookups, and the all-time
+        # top-products grouping by product alone.
         indexes = [
-            models.Index(fields=["shop", "-sale_date"], name="dailysale_shop_date_idx"),
+            models.Index(
+                fields=["shop", "-sale_date"],
+                include=list(DAILY_SALE_SUM_COLUMNS),
+                name="dailysale_shop_date_idx",
+            ),
             models.Index(
                 fields=["sale_date", "shop", "product"],
+                include=list(DAILY_SALE_SUM_COLUMNS),
                 name="dailysale_date_shop_prod_idx",
             ),
             models.Index(
                 fields=["shop", "product", "-sale_date", "-id"],
+                include=list(DAILY_SALE_SUM_COLUMNS),
                 name="dailysale_shop_prod_date_idx",
+            ),
+            models.Index(
+                fields=["product"],
+                include=["profit"],
+                name="dailysale_product_profit_idx",
             ),
         ]
         constraints = [
@@ -505,7 +527,8 @@ class ShopExpense(models.Model):
     legacy_source_id = models.PositiveBigIntegerField(
         null=True, blank=True, unique=True, editable=False
     )
-    expense_date = LocalDateField("Expense Date", default=timezone.localdate, db_index=True)
+    # No db_index=True: covered as the leading column of expense_date_shop_idx.
+    expense_date = LocalDateField("Expense Date", default=timezone.localdate)
     description = models.CharField("Description", max_length=200)
     amount = models.DecimalField(
         "Amount",
@@ -541,7 +564,20 @@ class ShopExpense(models.Model):
 
     class Meta:
         ordering = ["-expense_date", "-created_at"]
-        indexes = [models.Index(fields=["shop", "-expense_date"], name="expense_shop_date_idx")]
+        indexes = [
+            # Per-shop history and lifetime/day sums (amount rides along).
+            models.Index(
+                fields=["shop", "-expense_date"],
+                include=["amount", "source"],
+                name="expense_shop_date_idx",
+            ),
+            # Cross-shop date ranges (dashboard trend, report expense totals).
+            models.Index(
+                fields=["expense_date", "shop"],
+                include=["amount"],
+                name="expense_date_shop_idx",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["salary_record", "source"],
@@ -644,14 +680,28 @@ class ManagerSalaryRecord(models.Model):
     class Meta:
         ordering = ["-salary_date", "-created_at"]
         indexes = [
-            models.Index(fields=["manager", "-salary_date"], name="sal_manager_date_idx"),
-            models.Index(fields=["shop", "-salary_date"], name="sal_shop_date_idx"),
+            # Short-balance lookups sum short_deduction per manager; carrying
+            # it here keeps those aggregates index-only. (The old shop-leading
+            # index is dropped: unique_shop_salary_day below indexes
+            # (shop, salary_date) already.)
+            models.Index(
+                fields=["manager", "-salary_date"],
+                include=["short_deduction"],
+                name="sal_manager_date_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
                 fields=["manager", "salary_date"],
                 name="unique_manager_salary_day",
-            )
+            ),
+            # One paid worker per shop per day, however many manager logins
+            # the shop has: two managers covering the same shop can never
+            # both draw that day's salary.
+            models.UniqueConstraint(
+                fields=["shop", "salary_date"],
+                name="unique_shop_salary_day",
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -753,7 +803,8 @@ class ShopDailyProfit(models.Model):
                 name="unique_shop_daily_profit_date",
             )
         ]
-        indexes = [models.Index(fields=["shop", "-profit_date"], name="shop_daily_profit_date_idx")]
+        # No extra index: the (shop, profit_date) unique constraint above
+        # already indexes shop-first lookups (scanned backwards for newest).
 
     def save(self, *args, **kwargs):
         self.net_profit = (self.gross_profit - self.expense_total).quantize(Decimal("0.01"))

@@ -1,0 +1,49 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Tests only read the repository; no write access needed.
+permissions:
+  contents: read
+
+# A newer push supersedes a still-running older run on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # No DATABASE_URL / USE_DATABASE_URL / VERCEL here: settings then fall
+      # back to a throwaway SQLite test database, so CI never touches the
+      # hosted Postgres (see profit_tracker_pro/settings.py).
+      - name: Run Django system checks
+        env:
+          SECRET_KEY: ci-tests-only-not-a-real-secret
+          DEBUG: "False"
+        run: python manage.py check
+
+      - name: Run test suite
+        env:
+          SECRET_KEY: ci-tests-only-not-a-real-secret
+          DEBUG: "False"
+        run: python manage.py test tracker

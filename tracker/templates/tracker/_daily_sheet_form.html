@@ -27,9 +27,21 @@
         Editing a previous day needs owner approval. Submit your changes and the owner will be asked to approve.
     </div>
 {% endif %}
-<form method="post" action="{% url 'daily_sales_sheet' %}" id="sales-sheet">
+<form method="post" action="{% url 'daily_sales_sheet' %}" id="sales-sheet" data-shop-pk="{{ shop.pk }}">
     {% csrf_token %}
     <input type="hidden" name="day" value="{{ day|date:'Y-m-d' }}">
+    {% if shop_managers|length > 1 %}
+    <div class="mb-3 flex flex-wrap items-end gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 shadow-sm">
+        <div>
+            <label for="worked-by" class="block text-xs font-semibold uppercase tracking-wide text-zinc-500">Who worked today?</label>
+            <select id="worked-by" name="worked_by" class="mt-1 h-9 w-full rounded-md border border-zinc-200 bg-white px-2 text-sm text-zinc-900 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 sm:w-64">
+                <option value="">Me (I worked today)</option>
+                {% for manager in shop_managers %}<option value="{{ manager.pk }}">{{ manager.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <p class="text-xs text-zinc-500">Salary and short recovery go to this person. If you are entering today's sheet for a colleague who ran the shop, pick their name — your name stays on the sales as who entered them.</p>
+    </div>
+    {% endif %}
     <fieldset class="min-w-0">
     <div class="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm">
 
@@ -261,7 +273,8 @@
     </div>
 
     <p class="mt-2 text-xs text-zinc-500">
-        Opening stock defaults to yesterday's closing stock and can be corrected. Use the stock in/out lines
+        Opening stock defaults to yesterday's closing stock and can be corrected to what you actually found —
+        what you type here is remembered on this device, so a refresh will not lose it. Use the stock in/out lines
         to record each movement — positive for stock received, negative for goods given out — and say who or
         where. Add as many lines as needed for the same product, then enter today's closing count; sold units
         and the amount are worked out for you. New products appear immediately and are marked “needs pricing”
@@ -557,6 +570,46 @@
                 update();
             });
         }
+
+        // Opening-stock drafts: the count the manager found (which may
+        // differ from yesterday's closing) is kept in localStorage per
+        // shop + day, so an accidental refresh does not lose it. Restoring
+        // runs before the first update() below, so the amount preview
+        // already uses the drafted values. Drafts are deliberately not
+        // cleared on submit: a validation error re-renders this page, and
+        // the draft must survive that too. Once saved, the server renders
+        // the same value back, so a leftover identical draft is harmless
+        // and simply overwritten by the next edit.
+        const dayInput = form.querySelector('input[name="day"]');
+        const draftKey = "empire:opening-drafts:v1:"
+            + (form.dataset.shopPk || "?") + ":" + (dayInput ? dayInput.value : "?");
+        let openingDrafts = {};
+        try {
+            openingDrafts = JSON.parse(localStorage.getItem(draftKey) || "{}");
+        } catch (e) {
+            openingDrafts = {};
+        }
+        rows.forEach(function (row) {
+            const input = row.querySelector(".in-open");
+            if (!input) return;
+            const productId = input.name.replace("open_", "");
+            if (Object.prototype.hasOwnProperty.call(openingDrafts, productId)) {
+                input.value = openingDrafts[productId];
+            }
+        });
+        form.addEventListener("input", function (event) {
+            const input = event.target;
+            if (!input.classList || !input.classList.contains("in-open")) return;
+            const productId = input.name.replace("open_", "");
+            if (input.value === "") {
+                delete openingDrafts[productId];
+            } else {
+                openingDrafts[productId] = input.value;
+            }
+            try {
+                localStorage.setItem(draftKey, JSON.stringify(openingDrafts));
+            } catch (e) {}
+        });
 
         applyFilter();
         update();

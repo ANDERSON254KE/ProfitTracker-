@@ -188,6 +188,12 @@ else:
         }
     }
 
+# models.W040 fires for indexes with INCLUDE payload columns, which SQLite
+# (local dev + CI tests) ignores but Postgres (production) honours as
+# covering indexes. The INCLUDEs are deliberate for Postgres, so silence
+# the warning instead of dropping them or polluting every check/test run.
+SILENCED_SYSTEM_CHECKS = ["models.W040"]
+
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},

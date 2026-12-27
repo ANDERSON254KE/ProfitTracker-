@@ -17,9 +17,10 @@ import openpyxl
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Sum
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -38,12 +39,11 @@ from tracker.models import (
     ShopExpense,
     ShopProduct,
     SheetEditRequest,
-    StockAddition,
 )
 from tracker.templatetags.money import ksh, signed_ksh, units
 from tracker.views import (
     _manager_short_balance,
-    _stock_batch_profit_rows,
+    _opening_stock_alerts,
     _sync_manager_salary,
     build_daily_sheet_context,
 )
@@ -755,7 +755,9 @@ class PageRenderTests(BaseDataTestCase):
         self.client.force_login(self.owner)
         response = self.client.get(reverse("owner_dashboard"))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["total_profit"], Decimal("0.00"))
+        # Lifetime totals/charts live on the Product Report page now.
+        self.assertNotIn("total_profit", response.context)
+        self.assertNotIn("analytics", response.context)
         self.assertContains(response, "KSh 0.00")
 
     def test_manager_dashboard_renders(self):
@@ -810,8 +812,8 @@ class PageRenderTests(BaseDataTestCase):
         self.assertEqual(len(response.context["shop_rows"]), 2)
 
 
-class DashboardAnalyticsTests(BaseDataTestCase):
-    """The chart payloads that feed the dashboards' Chart.js analytics."""
+class AllTimeSummaryTests(BaseDataTestCase):
+    """Lifetime totals/charts payloads, now served by the Product Report page."""
 
     def setUp(self):
         super().setUp()
@@ -826,9 +828,9 @@ class DashboardAnalyticsTests(BaseDataTestCase):
             recorded_by=self.empire_manager,
         )
 
-    def test_owner_dashboard_carries_the_chart_payload(self):
+    def test_product_report_carries_the_chart_payload(self):
         self.client.force_login(self.owner)
-        response = self.client.get(reverse("owner_dashboard"))
+        response = self.client.get(reverse("product_report"))
         analytics = response.context["analytics"]
 
         # Per-shop profit comparison, best shop first.
@@ -839,10 +841,19 @@ class DashboardAnalyticsTests(BaseDataTestCase):
         self.assertEqual(len(analytics["trend"]["datasets"]), 2)
         self.assertEqual(len(analytics["trend"]["labels"]), 30)
         self.assertEqual(response.context["week_profit"], Decimal("1700.00"))
+        self.assertEqual(response.context["total_profit"], Decimal("1700.00"))
+        self.assertContains(response, 'id="chart-shop-profit"')
+
+        # The dashboard no longer renders these sections or payloads.
+        dashboard = self.client.get(reverse("owner_dashboard"))
+        self.assertNotIn("analytics", dashboard.context)
+        self.assertNotIn("total_profit", dashboard.context)
+        self.assertNotContains(dashboard, 'id="chart-shop-profit"')
+        self.assertNotContains(dashboard, "Profit by shop — all time")
 
     def test_top_products_chart_lists_the_best_mover(self):
         self.client.force_login(self.owner)
-        response = self.client.get(reverse("owner_dashboard"))
+        response = self.client.get(reverse("product_report"))
         top = response.context["analytics"]["top_products"]
         self.assertEqual(top["labels"], ["Gilbeys · 250ml"])
         self.assertEqual(top["values"], [1700.0])
@@ -1275,28 +1286,20 @@ class ProductReportTests(BaseDataTestCase):
         )
         # Blue Ice is stocked but has never sold anywhere.
 
-    def test_reports_page_lists_shops_in_daily_profit_sheet_selector(self):
+    def test_reports_page_keeps_downloads_and_all_time_summary(self):
+        """Downloads stay in the filter form; removed sections stay removed."""
         self.client.force_login(self.owner)
         response = self.client.get(reverse("product_report"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'name="open_sheet_shop"')
         self.assertContains(response, f'formaction="{reverse("product_report_csv")}"')
         self.assertContains(response, f'formaction="{reverse("all_shops_profit_workbook")}"')
-        self.assertContains(response, f'form="reportFilterForm" formaction="{reverse("product_report_csv")}"')
-        self.assertNotContains(response, 'href="" download')
-        for shop in (self.fig_tree, self.empire):
-            self.assertContains(response, f'value="{shop.pk}">{shop.name}</option>')
-
-    def test_reports_page_opens_the_selected_shop_profit_sheet(self):
-        self.client.force_login(self.owner)
-        response = self.client.get(
-            reverse("product_report"), {"open_sheet_shop": self.empire.pk}
-        )
-        self.assertRedirects(
-            response,
-            reverse("shop_profit_sheet", args=[self.empire.pk]),
-            fetch_redirect_response=False,
-        )
+        self.assertContains(response, 'id="reportFilterForm"')
+        self.assertContains(response, "All-time summary")
+        self.assertContains(response, 'id="chart-shop-profit"')
+        self.assertNotContains(response, 'name="open_sheet_shop"')
+        self.assertNotContains(response, "Daily profit sheet")
+        self.assertNotContains(response, "Daily sales preview")
+        self.assertNotContains(response, "Stock added")
 
     def test_rows_split_each_product_by_shop(self):
         self.client.force_login(self.owner)
@@ -1367,11 +1370,10 @@ class ProductReportTests(BaseDataTestCase):
         self.assertEqual(response.context["grand_total"], Decimal("1700.00"))
 
     def test_a_manager_cannot_access_product_report(self):
-        """The cross-shop report (and its profit-sheet picker) is owner-only."""
+        """The cross-shop report is owner-only."""
         self.client.force_login(self.fig_manager)
         response = self.client.get(reverse("product_report"))
         self.assertEqual(response.status_code, 403)
-        self.assertNotContains(response, 'name="open_sheet_shop"', status_code=403)
 
     def test_csv_export_streams_daily_sales_by_shop(self):
         self.client.force_login(self.owner)
@@ -1395,7 +1397,7 @@ class ProductReportTests(BaseDataTestCase):
         self.client.force_login(self.fig_manager)
         self.assertEqual(self.client.get(reverse("product_report_csv")).status_code, 403)
 
-    def test_daily_sales_workbook_matches_the_preview_data(self):
+    def test_daily_sales_workbook_matches_the_filtered_rows(self):
         self.client.force_login(self.owner)
         response = self.client.get(reverse("all_shops_profit_workbook"))
         self.assertEqual(response.status_code, 200)
@@ -1427,7 +1429,7 @@ class ProductReportTests(BaseDataTestCase):
             self.client.get(reverse("all_shops_profit_workbook")).status_code, 403
         )
 
-    def test_selected_date_range_is_visible_in_preview_and_filters_workbook(self):
+    def test_selected_date_range_filters_the_workbook(self):
         today = timezone.localdate()
         older_day = today - timedelta(days=3)
         old_sale = DailySale.objects.create(
@@ -1442,9 +1444,8 @@ class ProductReportTests(BaseDataTestCase):
         preview = self.client.get(reverse("product_report"), params)
         self.assertEqual(preview.context["profit_start_date"], today.isoformat())
         self.assertEqual(preview.context["profit_end_date"], today.isoformat())
-        self.assertEqual(preview.context["daily_count"], 2)
         self.assertContains(preview, f"{today.isoformat()} to {today.isoformat()}")
-        self.assertContains(preview, "Daily sales preview")
+        self.assertNotContains(preview, "Daily sales preview")
 
         response = self.client.get(reverse("all_shops_profit_workbook"), params)
         self.assertIn(today.strftime("%Y%m%d"), response["Content-Disposition"])
@@ -1571,6 +1572,67 @@ class ShopPricingTests(BaseDataTestCase):
         page = self.client.get(reverse("shop_pricing"))
         self.assertContains(page, "+ New category…")
         self.assertIn("Drinks", page.context["categories"])
+
+    def test_save_with_unchanged_prices_writes_nothing(self):
+        self.client.force_login(self.owner)
+        card = ShopProduct.objects.get(shop=self.fig_tree, product=self.gilbeys)
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.post(reverse("shop_pricing"), {
+                f"shop_product-{card.pk}-cost_price": str(card.cost_price),
+                f"shop_product-{card.pk}-selling_price": str(card.selling_price),
+                f"shop_product-{card.pk}-is_active": "on",
+            })
+        self.assertEqual(response.status_code, 302)
+        updates = [
+            q["sql"] for q in ctx.captured_queries
+            if q["sql"].startswith("UPDATE") and "tracker_shopproduct" in q["sql"]
+        ]
+        self.assertEqual(updates, [])
+
+    def test_save_updates_only_changed_cards_in_one_statement(self):
+        self.client.force_login(self.owner)
+        changed = ShopProduct.objects.get(shop=self.fig_tree, product=self.gilbeys)
+        untouched = ShopProduct.objects.get(shop=self.fig_tree, product=self.blue_ice)
+        with CaptureQueriesContext(connection) as ctx:
+            self.client.post(reverse("shop_pricing"), {
+                f"shop_product-{changed.pk}-cost_price": "400.00",
+                f"shop_product-{changed.pk}-selling_price": str(changed.selling_price),
+                f"shop_product-{changed.pk}-is_active": "on",
+                f"shop_product-{untouched.pk}-cost_price": str(untouched.cost_price),
+                f"shop_product-{untouched.pk}-selling_price": str(untouched.selling_price),
+                f"shop_product-{untouched.pk}-is_active": "on",
+            })
+        updates = [
+            q["sql"] for q in ctx.captured_queries
+            if q["sql"].startswith("UPDATE") and "tracker_shopproduct" in q["sql"]
+        ]
+        self.assertEqual(len(updates), 1)
+        changed.refresh_from_db()
+        self.assertEqual(changed.cost_price, Decimal("400.00"))
+        untouched.refresh_from_db()
+        self.assertEqual(untouched.cost_price, Decimal("150.00"))
+
+    def test_common_sheet_categories_resolve_once_for_all_rows(self):
+        self.client.force_login(self.owner)
+        payload = {
+            "new_product_name": "Bulk Test Soda",
+            "new_product_category": "soda",
+            "new_product_cost_price": "10",
+            "new_product_selling_price": "20",
+        }
+        for product in (self.gilbeys, self.blue_ice):
+            payload[f"master-{product.pk}-name"] = product.name
+            payload[f"master-{product.pk}-category"] = product.category
+            payload[f"master-{product.pk}-cost_price"] = ""
+            payload[f"master-{product.pk}-selling_price"] = ""
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.post(reverse("shop_pricing"), payload)
+        self.assertEqual(response.status_code, 302)
+        category_queries = [
+            q["sql"] for q in ctx.captured_queries if "tracker_productcategory" in q["sql"]
+        ]
+        self.assertEqual(len(category_queries), 1)
+        self.assertTrue(MasterProduct.objects.filter(name="Bulk Test Soda").exists())
 
     def test_a_manager_cannot_save_prices(self):
         self.client.force_login(self.fig_manager)
@@ -3290,6 +3352,129 @@ class ManagerSalaryAndShortTests(BaseDataTestCase):
         )
 
 
+    def _fig_relief(self):
+        """A second manager login for Fig Tree (the alternating-day cover)."""
+        return CustomUser.objects.create_user(
+            username="fig-relief", password="pw",
+            role=CustomUser.Role.MANAGER, assigned_shop=self.fig_tree,
+        )
+
+    def test_second_manager_same_shop_day_gets_no_second_salary(self):
+        relief = self._fig_relief()
+        day = timezone.localdate()
+        first = _sync_manager_salary(self.fig_manager, self.fig_tree, day)
+        second = _sync_manager_salary(relief, self.fig_tree, day)
+        self.assertEqual(second.pk, first.pk)
+        self.assertEqual(ManagerSalaryRecord.objects.count(), 1)
+        self.assertEqual(
+            ShopExpense.objects.filter(
+                shop=self.fig_tree, expense_date=day,
+                source=ShopExpense.Source.SALARY,
+            ).count(),
+            1,
+        )
+
+    def test_shop_day_salary_constraint_blocks_a_second_record(self):
+        relief = self._fig_relief()
+        _sync_manager_salary(self.fig_manager, self.fig_tree, timezone.localdate())
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ManagerSalaryRecord.objects.create(
+                    manager=relief, shop=self.fig_tree,
+                    recorded_by=self.fig_manager,
+                )
+
+    def test_declared_worker_is_paid_not_the_submitter(self):
+        relief = self._fig_relief()
+        ManagerShort.objects.create(
+            manager=relief, shop=self.fig_tree,
+            short_date=timezone.localdate() - timedelta(days=1),
+            amount=Decimal("500.00"), recorded_by=self.owner,
+        )
+        self.client.force_login(self.fig_manager)
+        self.assertRedirects(
+            self.post_sheet(worked_by=relief.pk),
+            reverse("daily_sales_sheet"),
+        )
+        salary = ManagerSalaryRecord.objects.get(manager=relief)
+        self.assertEqual(salary.recorded_by, self.fig_manager)
+        self.assertEqual(salary.short_deduction, MAX_DAILY_SHORT_DEDUCTION)
+        self.assertEqual(salary.net_salary, DAILY_MANAGER_SALARY - MAX_DAILY_SHORT_DEDUCTION)
+        self.assertFalse(ManagerSalaryRecord.objects.filter(manager=self.fig_manager).exists())
+
+        expense = ShopExpense.objects.get(source=ShopExpense.Source.SALARY)
+        self.assertEqual(expense.manager, relief)
+        self.assertEqual(expense.recorded_by, self.fig_manager)
+        # Sales keep the submitter as their audit trail.
+        self.assertTrue(
+            all(sale.recorded_by == self.fig_manager for sale in DailySale.objects.all())
+        )
+
+    def test_worked_by_from_another_shop_is_rejected(self):
+        self.client.force_login(self.fig_manager)
+        response = self.post_sheet(worked_by=self.empire_manager.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ManagerSalaryRecord.objects.exists())
+        self.assertFalse(DailySale.objects.exists())
+
+    def test_worker_picker_shows_only_with_multiple_managers(self):
+        self.client.force_login(self.fig_manager)
+        response = self.client.get(reverse("daily_sales_sheet"))
+        self.assertNotContains(response, 'name="worked_by"')
+        self._fig_relief()
+        response = self.client.get(reverse("daily_sales_sheet"))
+        self.assertContains(response, 'name="worked_by"')
+
+
+    def test_opening_count_below_previous_closing_alerts_the_owner(self):
+        # Yesterday Fig Tree's manager left 10 Gilbeys closing. Today the
+        # relief manager counts what is actually there: 9. The sheet must
+        # accept 9 as today's opening (the missing 1 is the previous
+        # manager's short, surfaced to the owner as an alert).
+        yesterday = timezone.localdate() - timedelta(days=1)
+        DailySale.objects.create(
+            shop=self.fig_tree, product=self.gilbeys, sale_date=yesterday,
+            opening_stock=Decimal("0.00"), additional_stock=Decimal("10.00"),
+            total_stock=Decimal("10.00"), closing_stock=Decimal("10.00"),
+            units_sold=Decimal("0.00"),
+            unit_cost_at_sale=Decimal("450.00"), unit_price_at_sale=Decimal("550.00"),
+            recorded_by=self.fig_manager,
+        )
+        relief = self._fig_relief()
+        self.client.force_login(relief)
+        self.assertRedirects(
+            self.post_sheet(**{
+                f"open_{self.gilbeys.pk}": "9",
+                f"add_{self.gilbeys.pk}": "",
+                f"close_{self.gilbeys.pk}": "9",
+            }),
+            reverse("daily_sales_sheet"),
+        )
+        today_sale = DailySale.objects.get(
+            shop=self.fig_tree, product=self.gilbeys,
+            sale_date=timezone.localdate(),
+        )
+        self.assertEqual(today_sale.opening_stock, Decimal("9.00"))
+        self.assertEqual(today_sale.closing_stock, Decimal("9.00"))
+        self.assertEqual(today_sale.units_sold, Decimal("0.00"))
+
+        alerts = _opening_stock_alerts(limit=10)
+        match = [
+            alert for alert in alerts
+            if alert["shop"] == self.fig_tree and alert["product"] == self.gilbeys
+        ]
+        self.assertEqual(len(match), 1)
+        self.assertEqual(match[0]["opening"], Decimal("9.00"))
+        self.assertEqual(match[0]["previous"], Decimal("10.00"))
+
+    def test_opening_draft_cache_is_wired_into_the_sheet(self):
+        self.client.force_login(self.fig_manager)
+        response = self.client.get(reverse("daily_sales_sheet"))
+        self.assertContains(response, 'data-shop-pk="')
+        self.assertContains(response, "empire:opening-drafts:v1:")
+        self.assertContains(response, "openingDrafts")
+
+
 class ShopPriceSheetCommandTests(BaseDataTestCase):
     """Per-shop price workbooks: make copies, edit them, import them back."""
 
@@ -3374,129 +3559,6 @@ class ShopPriceSheetCommandTests(BaseDataTestCase):
 
         self.assertIn("unknown product", out.getvalue())
         self.assertFalse(MasterProduct.objects.filter(name="Mystery Item").exists())
-
-
-class StockBatchProfitTests(BaseDataTestCase):
-    """Profit from a stock addition date to today, per product and shop."""
-
-    def test_profit_counts_sales_from_the_addition_date_to_today(self):
-        today = timezone.localdate()
-        added_day = today - timedelta(days=5)
-
-        # 20 units added, none sold on the day.
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=added_day,
-            additional_stock=Decimal("20"),
-            total_stock=Decimal("20"),
-            closing_stock=Decimal("20"),
-            recorded_by=self.empire_manager,
-        )
-        # Later, 10 of them sold at Empire's 450/600 price (150 profit each).
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=today - timedelta(days=1),
-            total_stock=Decimal("20"),
-            closing_stock=Decimal("10"),
-            recorded_by=self.empire_manager,
-        )
-
-        rows = _stock_batch_profit_rows(added_day, added_day)
-
-        self.assertEqual(len(rows), 1)
-        row = rows[0]
-        self.assertEqual(row["added"], Decimal("20.00"))
-        self.assertEqual(row["sold"], Decimal("10.00"))
-        self.assertEqual(row["remaining"], Decimal("10.00"))
-        self.assertEqual(row["profit"], Decimal("1500.00"))
-        self.assertEqual(row["revenue"], Decimal("6000.00"))
-        self.assertEqual(row["unit_profit"], Decimal("150.00"))
-
-    def test_sales_before_the_addition_are_excluded(self):
-        today = timezone.localdate()
-        added_day = today - timedelta(days=2)
-
-        # Sold out of existing stock the day before the addition.
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=added_day - timedelta(days=1),
-            units_sold=Decimal("4"),
-            recorded_by=self.empire_manager,
-        )
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=added_day,
-            additional_stock=Decimal("12"),
-            total_stock=Decimal("12"),
-            closing_stock=Decimal("9"),
-            recorded_by=self.empire_manager,
-        )
-
-        row = _stock_batch_profit_rows(added_day, added_day)[0]
-
-        self.assertEqual(row["sold"], Decimal("3.00"))
-        self.assertEqual(row["profit"], Decimal("450.00"))
-
-    def test_shops_and_date_range_filter_the_batches(self):
-        today = timezone.localdate()
-        old_day = today - timedelta(days=30)
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=old_day,
-            additional_stock=Decimal("5"),
-            total_stock=Decimal("5"),
-            closing_stock=Decimal("5"),
-            recorded_by=self.empire_manager,
-        )
-
-        self.assertEqual(
-            _stock_batch_profit_rows(today - timedelta(days=7), today), []
-        )
-        self.assertEqual(
-            _stock_batch_profit_rows(old_day, old_day, shop_ids={self.fig_tree.pk}), []
-        )
-        self.assertEqual(len(_stock_batch_profit_rows(old_day, old_day)), 1)
-
-    def test_report_page_shows_the_stock_batch_section(self):
-        today = timezone.localdate()
-        added_day = today - timedelta(days=5)
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=added_day,
-            additional_stock=Decimal("20"),
-            total_stock=Decimal("20"),
-            closing_stock=Decimal("20"),
-            recorded_by=self.empire_manager,
-        )
-        DailySale.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            sale_date=today - timedelta(days=1),
-            total_stock=Decimal("20"),
-            closing_stock=Decimal("10"),
-            recorded_by=self.empire_manager,
-        )
-
-        self.client.force_login(self.owner)
-        response = self.client.get(
-            reverse("product_report"),
-            {
-                "stock_start_date": added_day.isoformat(),
-                "stock_end_date": added_day.isoformat(),
-                "stock_shop": self.empire.pk,
-            },
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["stock_rows"]), 1)
-        self.assertContains(response, "Stock added → profit to date")
-        self.assertContains(response, "KSh 1,500.00")
 
 
 class ProfitSheetResubmitTests(BaseDataTestCase):
@@ -3597,7 +3659,7 @@ class ProductReportFilterTests(BaseDataTestCase):
         self.assertIn(",Empire Shop,Gilbeys,250ml,", lines[2])
         self.assertNotIn("Fig Tree", csv_text)
 
-    def test_selected_products_are_not_capped_in_the_preview_and_exports(self):
+    def test_selected_products_are_not_capped_in_the_exports(self):
         extra_products = [
             MasterProduct.objects.create(name=f"Extra {index}", category="250ml")
             for index in range(8)
@@ -3608,7 +3670,6 @@ class ProductReportFilterTests(BaseDataTestCase):
         page = self.client.get(reverse("product_report"), params)
         self.assertEqual(len(page.context["selected_products"]), 8)
         self.assertEqual(page.context["selected_product_ids"], selected_ids)
-        self.assertEqual(page.context["daily_count"], 0)
         self.assertNotContains(page, "Products (up to 7)")
         self.assertContains(page, 'id="productPickerSearch"')
 
@@ -3624,152 +3685,7 @@ class ProductReportFilterTests(BaseDataTestCase):
         self.assertContains(page, 'type="checkbox" name="report_shops"')
         self.assertContains(page, 'id="product-catalog"')
         self.assertNotContains(page, "Ctrl/Cmd-click to select shops")
-        self.assertContains(page, f'form="reportFilterForm" formaction="{reverse("product_report_csv")}"')
-
-
-class ManualStockAdditionTests(BaseDataTestCase):
-    """Stock the owner records by hand feeds the stock-batch report."""
-
-    def setUp(self):
-        super().setUp()
-        self.today = timezone.localdate()
-        self.added_day = self.today - timedelta(days=4)
-
-    def _add(self, quantity="20", added_on=None):
-        return StockAddition.objects.create(
-            shop=self.empire,
-            product=self.gilbeys,
-            added_on=added_on or self.added_day,
-            quantity=Decimal(quantity),
-            recorded_by=self.owner,
-        )
-
-    def test_manual_addition_reports_sales_and_per_day_breakdown(self):
-        self._add()
-        # 6 sold two days after the delivery, 4 more the day after that.
-        DailySale.objects.create(
-            shop=self.empire, product=self.gilbeys,
-            sale_date=self.added_day + timedelta(days=2), units_sold=Decimal("6"),
-            recorded_by=self.empire_manager,
-        )
-        DailySale.objects.create(
-            shop=self.empire, product=self.gilbeys,
-            sale_date=self.added_day + timedelta(days=3), units_sold=Decimal("4"),
-            recorded_by=self.empire_manager,
-        )
-
-        rows = _stock_batch_profit_rows(self.added_day, self.added_day)
-
-        self.assertEqual(len(rows), 1)
-        row = rows[0]
-        self.assertEqual(row["source"], "manual")
-        self.assertEqual(row["added"], Decimal("20.00"))
-        self.assertEqual(row["sold"], Decimal("10.00"))
-        self.assertEqual(row["remaining"], Decimal("10.00"))
-        self.assertEqual(row["profit"], Decimal("1500.00"))
-        self.assertEqual(
-            [(day["date"], day["units"], day["profit"]) for day in row["daily"]],
-            [
-                (self.added_day + timedelta(days=2), Decimal("6.00"), Decimal("900.00")),
-                (self.added_day + timedelta(days=3), Decimal("4.00"), Decimal("600.00")),
-            ],
-        )
-
-    def test_manual_addition_respects_the_shop_filter(self):
-        self._add()
-
-        self.assertEqual(
-            _stock_batch_profit_rows(
-                self.added_day, self.added_day, shop_ids={self.fig_tree.pk}
-            ),
-            [],
-        )
-
-    def test_owner_can_add_stock_from_the_report_page(self):
-        self.client.force_login(self.owner)
-
-        response = self.client.post(
-            reverse("product_report"),
-            {
-                "shop": self.empire.pk,
-                "product": self.gilbeys.pk,
-                "added_on": self.added_day.isoformat(),
-                "quantity": "20",
-                "stock_start_date": self.added_day.isoformat(),
-                "stock_end_date": self.added_day.isoformat(),
-                "stock_shop": self.empire.pk,
-            },
-        )
-
-        self.assertEqual(response.status_code, 302)
-        addition = StockAddition.objects.get()
-        self.assertEqual(addition.quantity, Decimal("20.00"))
-        self.assertEqual(addition.recorded_by, self.owner)
-
-        page = self.client.get(
-            reverse("product_report"),
-            {
-                "stock_start_date": self.added_day.isoformat(),
-                "stock_end_date": self.added_day.isoformat(),
-            },
-        )
-        self.assertEqual(len(page.context["stock_rows"]), 1)
-        self.assertContains(page, "Manual")
-
-    def test_stock_for_a_product_the_shop_does_not_carry_is_rejected(self):
-        self.client.force_login(self.owner)
-
-        response = self.client.post(
-            reverse("product_report"),
-            {
-                "shop": self.empire.pk,
-                "product": self.blue_ice.pk,
-                "added_on": self.added_day.isoformat(),
-                "quantity": "5",
-            },
-        )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(StockAddition.objects.exists())
-        self.assertContains(
-            response, "This product is not stocked by the selected shop.", status_code=400
-        )
-
-    def test_owner_can_remove_a_manual_addition(self):
-        addition = self._add()
-        self.client.force_login(self.owner)
-
-        response = self.client.post(
-            reverse("product_report"), {"delete_stock_addition": addition.pk}
-        )
-
-        self.assertEqual(response.status_code, 302)
-        self.assertFalse(StockAddition.objects.exists())
-
-    def test_totals_sum_the_rows_shown(self):
-        self._add()
-        DailySale.objects.create(
-            shop=self.empire, product=self.gilbeys, sale_date=self.added_day,
-            units_sold=Decimal("5"), recorded_by=self.empire_manager,
-        )
-        self.client.force_login(self.owner)
-
-        page = self.client.get(
-            reverse("product_report"),
-            {
-                "stock_start_date": self.added_day.isoformat(),
-                "stock_end_date": self.added_day.isoformat(),
-            },
-        )
-
-        totals = page.context["stock_totals"]
-        self.assertEqual(totals["added"], Decimal("20.00"))
-        self.assertEqual(totals["sold"], Decimal("5.00"))
-        self.assertEqual(totals["remaining"], Decimal("15.00"))
-        self.assertEqual(totals["revenue"], Decimal("3000.00"))
-        self.assertEqual(totals["profit"], Decimal("750.00"))
-        self.assertEqual(totals["unit_profit"], Decimal("150.00"))
-        self.assertContains(page, "Totals")
+        self.assertContains(page, f'formaction="{reverse("product_report_csv")}"')
 
 
 class SingleRowPerDayTests(BaseDataTestCase):
@@ -3920,26 +3836,34 @@ class MergeDuplicateSalesCommandTests(BaseDataTestCase):
 
 
 class ServiceWorkerTests(TestCase):
-    """The offline shell bumps its cache and never serves stale HTML."""
+    """The service worker caches pages and only shows offline as a last resort."""
 
-    def test_cache_is_bumped_and_only_non_html_gets_cached(self):
+    def test_script_is_revalidated_and_cache_version_bumped(self):
         response = self.client.get(reverse("pwa_service_worker"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/javascript")
+        # no-cache: browsers revalidate the script on update checks, so a
+        # fixed worker reaches phones instead of a day-old cached copy.
+        self.assertEqual(response["Cache-Control"], "no-cache")
         script = response.content.decode()
-        self.assertIn("const CACHE_NAME = 'empire-v2';", script)
-        self.assertNotIn("empire-v1", script)
-        self.assertIn(
-            "if (res.ok && req.mode !== 'navigate' && !type.includes('text/html'))",
-            script,
-        )
-        self.assertNotIn("if (req.method === 'GET') return;", script)
+        self.assertIn("const CACHE_NAME = 'empire-v3';", script)
+        self.assertNotIn("empire-v2", script)
         self.assertIn("if (req.method !== 'GET') return;", script)
+        self.assertIn("url.origin !== self.location.origin", script)
+        self.assertIn("url.pathname.startsWith('/api/')", script)
 
-    def test_failed_navigation_offline_returns_a_503_text_response(self):
+    def test_navigation_is_cached_and_falls_back_to_cache_before_offline(self):
         script = self.client.get(reverse("pwa_service_worker")).content.decode()
-        self.assertIn("if (req.mode === 'navigate')", script)
-        self.assertIn("new Response('Offline - reconnect to open this page.'", script)
+        # Successful navigations (HTML included) are cached...
+        self.assertIn("if (res.ok) putInCache(req, res);", script)
+        self.assertNotIn("!type.includes('text/html')", script)
+        # ...and a failed fetch tries the cached page and one retry before
+        # giving up with the offline page, instead of showing it at once.
+        self.assertIn("const cached = await caches.match(req);", script)
+        self.assertLess(
+            script.index("await caches.match(req)"),
+            script.index("return new Response(OFFLINE_HTML"),
+        )
+        self.assertIn("new Response(OFFLINE_HTML", script)
         self.assertIn("status: 503", script)
-        self.assertIn("'Content-Type': 'text/plain'", script)
-        self.assertIn("return caches.match(req);", script)
+        self.assertIn("'Content-Type': 'text/html'", script)
