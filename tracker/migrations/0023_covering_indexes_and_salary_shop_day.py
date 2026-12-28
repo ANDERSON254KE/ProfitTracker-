@@ -30,6 +30,15 @@ def dedupe_shop_salary_days(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # Non-atomic: the dedupe below DELETEs salary records, which queues
+    # deferred FK trigger events on Postgres; ALTER TABLE (for the new
+    # constraint) in the same transaction then fails with "cannot ALTER
+    # TABLE ... because it has pending trigger events". Running each
+    # operation in its own transaction lets the deletes commit (and their
+    # triggers fire) before the constraint is added. Re-running after a
+    # failure is safe: the dedupe is idempotent and the index/constraint
+    # operations sit at the end of the plan.
+    atomic = False
 
     dependencies = [
         ('tracker', '0022_managershort_shopexpense_manager_shopexpense_source_and_more'),
