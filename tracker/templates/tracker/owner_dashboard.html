@@ -108,7 +108,7 @@
                 {% for row in latest_day_rows %}
                 <tr class="align-top {% if row.problem %}bg-rose-50 hover:bg-rose-100{% else %}hover:bg-slate-50{% endif %}">
                     <td class="px-3 py-2 font-medium text-slate-900">
-                        {{ row.shop.name }}
+                        <a href="{% url 'shop_detail' row.shop.pk %}" class="text-slate-900 hover:text-indigo-600 hover:underline">{{ row.shop.name }}</a>
                         {% if row.problem %}
                         <span class="ml-1 inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700"
                               title="{{ row.problem_reason }}">

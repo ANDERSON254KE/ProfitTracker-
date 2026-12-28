@@ -804,6 +804,23 @@ class PageRenderTests(BaseDataTestCase):
         self.assertContains(response, "max-w-full")
         self.assertContains(response, "min-h-0 min-w-0 flex-1 overflow-y-auto")
 
+    def test_latest_trading_day_shop_names_link_to_shop_pages(self):
+        DailySale.objects.create(
+            shop=self.fig_tree, product=self.gilbeys, units_sold=Decimal("2"),
+            unit_cost_at_sale=Decimal("450.00"), unit_price_at_sale=Decimal("550.00"),
+            recorded_by=self.fig_manager,
+        )
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("owner_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        fig_link = f'href="{reverse("shop_detail", args=[self.fig_tree.pk])}"'
+        empire_link = f'href="{reverse("shop_detail", args=[self.empire.pk])}"'
+        body = response.content.decode()
+        # Fig Tree appears in its shop card AND as a latest-day row link;
+        # Empire has no sales yet, so only its card links to the shop page.
+        self.assertEqual(body.count(fig_link), 2)
+        self.assertEqual(body.count(empire_link), 1)
+
     def test_owner_sees_a_shop_with_no_sales_without_erroring(self):
         """Every shop gets a column in the 7-day table, even an empty one."""
         self.client.force_login(self.owner)
