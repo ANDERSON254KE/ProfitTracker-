@@ -317,14 +317,8 @@ class WorkerProfileTests(BaseDataTestCase):
             self.client.get(reverse("manager_dashboard")).status_code, 200
         )
 
-    def test_add_buttons_open_form_with_the_card_shop_selected(self):
+    def test_profiles_page_opens_form_with_the_shop_selected(self):
         self.client.force_login(self.owner)
-        dashboard = self.client.get(reverse("owner_dashboard"))
-        self.assertContains(
-            dashboard,
-            f"{reverse('worker_profiles')}?shop={self.fig_tree.pk}#add-worker",
-        )
-
         profiles = self.client.get(
             reverse("worker_profiles"), {"shop": self.fig_tree.pk}
         )
@@ -500,7 +494,7 @@ class WorkerProfileTests(BaseDataTestCase):
         worker.refresh_from_db()
         self.assertFalse(worker.is_active)
 
-    def test_owner_dashboard_shows_worker_profiles(self):
+    def test_owner_dashboard_has_no_profiles_section_or_card_figures(self):
         CustomUser.objects.create_user(
             username="clerk",
             first_name="Clerk",
@@ -511,9 +505,20 @@ class WorkerProfileTests(BaseDataTestCase):
         self.client.force_login(self.owner)
         response = self.client.get(reverse("owner_dashboard"))
 
-        self.assertContains(response, "Profiles")
-        self.assertContains(response, "Clerk")
-        self.assertContains(response, "2 active")
+        # The Profiles section (and its per-shop worker cards) is gone from
+        # the dashboard; workers are managed from the Profiles page instead.
+        self.assertNotIn("worker_rows", response.context)
+        self.assertNotContains(response, "Workers with access to each shop's dashboard")
+        self.assertNotContains(response, "Manage workers")
+        self.assertNotContains(response, "2 active")
+        # Shop cards are plain links now: no All time / Today / Units figures.
+        self.assertNotContains(response, "All time KSh")
+        self.assertEqual(
+            response.context["shop_rows"],
+            [{"shop": self.empire}, {"shop": self.fig_tree}],
+        )
+        # The header Profiles button still links to the Profiles page.
+        self.assertContains(response, f'href="{reverse("worker_profiles")}"')
 
 
 class ManagerAccountTests(BaseDataTestCase):
@@ -959,14 +964,15 @@ class ShopDetailViewTests(BaseDataTestCase):
             recorded_by=self.empire_manager,
         )
 
-    def test_owner_dashboard_cards_carry_today_and_week_profit(self):
+    def test_owner_dashboard_cards_carry_no_figures(self):
+        # Shop cards are plain links now; today/week figures live on each
+        # shop's own page (see test_shop_report_shows_kpis_and_dated_rows).
         self.client.force_login(self.owner)
         response = self.client.get(reverse("owner_dashboard"))
         cards = {row["shop"].pk: row for row in response.context["shop_rows"]}
-        fig = cards[self.fig_tree.pk]
-        self.assertEqual(fig["today_profit"], Decimal("200.00"))   # 4 x Blue Ice
-        self.assertEqual(fig["week_profit"], Decimal("300.00"))    # 200 today + 100 three days ago
-        self.assertEqual(cards[self.empire.pk]["today_profit"], Decimal("1500.00"))
+        for card in cards.values():
+            self.assertEqual(set(card), {"shop"})
+        self.assertNotContains(response, "All time KSh")
 
     def test_cards_link_to_the_shop_report(self):
         self.client.force_login(self.owner)

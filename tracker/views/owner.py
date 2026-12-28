@@ -80,23 +80,8 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
         sales = DailySale.objects.select_related("product", "shop")
         shops = list(Shop.objects.all())
         context["shops"] = shops
-        worker_rows, unassigned_workers = _worker_directory(shops)
-        context["worker_rows"] = worker_rows
-        context["unassigned_workers"] = unassigned_workers
 
-        # Per-shop profit, units and amount sold, one row per shop (zero-sold shops included).
-        per_shop = {
-            row["shop"]: row
-            for row in sales.values("shop")
-            .annotate(
-                profit=Sum("profit"), units=Sum("units_sold"), revenue=Sum("total_revenue")
-            )
-        }
-        expense_totals = {
-            row["shop_id"]: _money(row["amount"])
-            for row in ShopExpense.objects.values("shop_id").annotate(amount=Sum("amount"))
-        }
-        # One 7-day trend query feeds the 7-day table and each shop's
+        # One 7-day trend query feeds the Last 7 days table below.
         trend_map = {}
         for row in (
             sales.filter(sale_date__gte=window_start)
@@ -116,32 +101,9 @@ class OwnerDashboardView(OwnerRequiredMixin, TemplateView):
                 _money(day_map.get(row["shop_id"])) - _money(row["amount"])
             ).quantize(Decimal("0.01"))
 
-        shop_rows = []
-        for shop in shops:
-            row = per_shop.get(shop.pk, {})
-            gross_profit = _money(row.get("profit"))
-            today_profit = trend_map.get(today, {}).get(
-                shop.pk, Decimal("0.00")
-            )
-            week_profit = sum(
-                (
-                    trend_map.get(day, {}).get(shop.pk, Decimal("0.00"))
-                    for day in days
-                ),
-                Decimal("0.00"),
-            ).quantize(Decimal("0.01"))
-            shop_rows.append(
-                {
-                    "shop": shop,
-                    "profit": (gross_profit - expense_totals.get(shop.pk, Decimal("0.00"))).quantize(Decimal("0.01")),
-                    "units": _money(row.get("units")),
-                    "revenue": _money(row.get("revenue")),
-                    "today_profit": today_profit,
-                    "week_profit": week_profit,
-                }
-            )
-        shop_rows.sort(key=lambda r: r["profit"], reverse=True)
-        context["shop_rows"] = shop_rows
+        # Shop cards are plain links to each shop's page -- no figures -- so
+        # the rows only carry the shop itself (in name order).
+        context["shop_rows"] = [{"shop": shop} for shop in shops]
 
         # Cells are built in `shops` order so they line up with the table
         # header, which is rendered from the same list.
