@@ -190,6 +190,10 @@
     return;
   }
   const palette = ['#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
+  const cssVar = (name, fallback) => (getComputedStyle(document.documentElement).getPropertyValue(name) || '').trim() || fallback;
+  const textColor = cssVar('--text-secondary', '#475569');
+  const gridColor = cssVar('--chart-grid', '#e2e8f0');
+  const pointBorder = cssVar('--glass-solid', '#ffffff');
   new Chart(ctx, {
     type: 'line',
     data: {
@@ -199,7 +203,7 @@
         borderColor: palette[index % palette.length],
         backgroundColor: palette[index % palette.length] + '22',
         pointBackgroundColor: palette[index % palette.length],
-        pointBorderColor: '#ffffff',
+        pointBorderColor: pointBorder,
         pointBorderWidth: 2,
         tension: 0.35,
         borderWidth: 3,
@@ -219,7 +223,7 @@
             usePointStyle: true,
             pointStyle: 'circle',
             boxWidth: 8,
-            color: '#475569',
+            color: textColor,
             padding: 16,
           },
         },
@@ -232,12 +236,12 @@
       scales: {
         x: {
           grid: { display: false, drawBorder: false },
-          ticks: { color: '#64748b', font: { size: 11 } },
+          ticks: { color: textColor, font: { size: 11 } },
         },
         y: {
-          grid: { color: '#e2e8f0', drawBorder: false },
+          grid: { color: gridColor, drawBorder: false },
           ticks: {
-            color: '#64748b',
+            color: textColor,
             callback: (value) => 'KSh ' + Number(value).toLocaleString(),
           },
         },

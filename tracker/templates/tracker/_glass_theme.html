@@ -1,7 +1,7 @@
 <style id="lg-theme">
 /* ==========================================================================
-   Liquid glass theme — tokens, ambient background, GlassCard, controls.
-   Daylight is the default; Midnight follows the device colour scheme.
+   Liquid glass theme - tokens, ambient background, GlassCard, controls.
+   Daylight theme: light surfaces with dark text.
    ========================================================================== */
 :root {
     color-scheme: light;
@@ -41,7 +41,19 @@
     --surface-border: rgba(15, 23, 42, 0.10);
     --today-bg: rgba(67, 56, 202, 0.10);
 
+    --profit-tint: #ECFDF5;
+    --profit-tint-strong: #D1FAE5;
+    --profit-border: #A7F3D0;
+    --negative-border: #FECDD3;
+    --balance-tint: #EEF2FF;
+    --balance-tint-strong: #E0E7FF;
+    --balance-border: #C7D2FE;
+    --text-placeholder: #64748B;
+    --focus-ring: rgba(67, 56, 202, 0.25);
+    --chart-grid: rgba(15, 23, 42, 0.08);
+
     --warn-bg: rgba(245, 158, 11, 0.14);
+    --warn-bg-strong: rgba(245, 158, 11, 0.24);
     --warn-border: rgba(217, 119, 6, 0.35);
     --warn-text: #92400E;
     --warn-strong: #78350F;
@@ -68,72 +80,6 @@
     --glow-expenses: rgba(190, 18, 60, 0.18);
     --glow-profit: rgba(4, 120, 87, 0.20);
     --glow-balance: rgba(67, 56, 202, 0.20);
-}
-
-@media (prefers-color-scheme: dark) {
-    :root {
-        color-scheme: dark;
-
-        --page-bg: #0B1026;
-        --text-main: #F8FAFC;
-        --text-secondary: #CBD5E1;
-        --profit: #6EE7B7;
-        --negative: #FDA4AF;
-        --balance: #C4B5FD;
-
-        --glass-bg: rgba(27, 33, 64, 0.75);
-        --glass-solid: #1B2140;
-        --glass-border: rgba(255, 255, 255, 0.16);
-        --glass-shadow: rgba(0, 0, 0, 0.35);
-
-        --problem-tint: rgba(253, 164, 175, 0.10);
-        --problem-tint-strong: rgba(253, 164, 175, 0.16);
-        --problem-bar: #FDA4AF;
-        --badge-bg: rgba(253, 164, 175, 0.16);
-
-        --btn-bg: #F8FAFC;
-        --btn-text: #0B1026;
-        --btn-secondary-bg: rgba(255, 255, 255, 0.08);
-        --btn-secondary-border: rgba(255, 255, 255, 0.16);
-
-        --input-bg: rgba(11, 16, 38, 0.55);
-        --input-border: rgba(255, 255, 255, 0.18);
-        --focus: #C4B5FD;
-
-        --row-hover: rgba(255, 255, 255, 0.05);
-        --row-card-bg: rgba(255, 255, 255, 0.05);
-        --divider: rgba(255, 255, 255, 0.10);
-        --surface-muted: rgba(255, 255, 255, 0.06);
-        --surface-border: rgba(255, 255, 255, 0.12);
-        --today-bg: rgba(99, 102, 241, 0.18);
-
-        --warn-bg: rgba(245, 158, 11, 0.12);
-        --warn-border: rgba(251, 191, 36, 0.32);
-        --warn-text: #FCD34D;
-        --warn-strong: #FEF3C7;
-
-        --nav-bg: rgba(11, 16, 38, 0.78);
-        --nav-border: rgba(255, 255, 255, 0.10);
-
-        --blob-1: rgba(124, 58, 237, 0.38);
-        --blob-2: rgba(37, 99, 235, 0.35);
-        --blob-3: rgba(6, 182, 212, 0.28);
-        --blob-4: rgba(76, 29, 149, 0.32);
-
-        --icon-sales: #93C5FD;
-        --icon-mpesa: #5EEAD4;
-        --icon-cash: #67E8F9;
-        --icon-expenses: #FDA4AF;
-        --icon-profit: #6EE7B7;
-        --icon-balance: #C4B5FD;
-
-        --glow-sales: rgba(96, 165, 250, 0.26);
-        --glow-mpesa: rgba(45, 212, 191, 0.22);
-        --glow-cash: rgba(34, 211, 238, 0.22);
-        --glow-expenses: rgba(253, 164, 175, 0.20);
-        --glow-profit: rgba(110, 231, 183, 0.22);
-        --glow-balance: rgba(196, 181, 253, 0.24);
-    }
 }
 
 /* ---------- Base page ---------- */
@@ -692,6 +638,283 @@ body {
     color: var(--balance);
     text-transform: uppercase;
     letter-spacing: 0.04em;
+}
+
+/* ---------- Legacy utility bridge (older pages reuse the same tokens) ---------- */
+html body .text-slate-900,
+html body .text-slate-800,
+html body .text-slate-700,
+html body .text-zinc-900,
+html body .text-zinc-800,
+html body .text-zinc-700 {
+    color: var(--text-main) !important;
+}
+html body .text-slate-600,
+html body .text-slate-500,
+html body .text-slate-400,
+html body .text-slate-300,
+html body .text-zinc-600,
+html body .text-zinc-500,
+html body .text-zinc-400,
+html body .text-zinc-300 {
+    color: var(--text-secondary) !important;
+}
+html body .text-rose-600,
+html body .text-rose-700,
+html body .text-rose-800,
+html body .text-rose-500 {
+    color: var(--negative) !important;
+}
+html body .text-emerald-600,
+html body .text-emerald-700,
+html body .text-emerald-800,
+html body .text-emerald-500 {
+    color: var(--profit) !important;
+}
+html body .text-amber-600,
+html body .text-amber-700 {
+    color: var(--warn-text) !important;
+}
+html body .text-amber-800,
+html body .text-amber-900 {
+    color: var(--warn-strong) !important;
+}
+html body .text-indigo-600,
+html body .text-indigo-700,
+html body .text-indigo-800,
+html body .text-indigo-900 {
+    color: var(--balance) !important;
+}
+
+/* The top bar stays dark glass in both themes: keep its own light text. */
+html body .app-nav .text-slate-300 {
+    color: #CBD5E1 !important;
+}
+html body .app-nav span.text-slate-500 {
+    color: #94A3B8 !important;
+}
+
+html body .hover\:text-indigo-500:hover,
+html body .hover\:text-indigo-600:hover,
+html body .hover\:text-indigo-700:hover {
+    color: var(--balance) !important;
+    text-decoration: underline;
+}
+html body .hover\:text-rose-500:hover,
+html body .hover\:text-rose-600:hover {
+    color: var(--negative) !important;
+}
+html body .hover\:text-emerald-500:hover {
+    color: var(--profit) !important;
+}
+html body .hover\:text-slate-700:hover,
+html body .hover\:text-slate-900:hover,
+html body .hover\:text-zinc-900:hover {
+    color: var(--text-main) !important;
+}
+
+html body .bg-white {
+    background-color: var(--glass-solid) !important;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html body .bg-white:not(input):not(select):not(textarea) {
+        background-color: var(--glass-bg) !important;
+        -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+        backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    }
+}
+html body .bg-slate-50,
+html body .bg-slate-100,
+html body .bg-slate-200,
+html body .bg-zinc-50,
+html body .bg-zinc-100 {
+    background-color: var(--surface-muted) !important;
+}
+html body .bg-amber-50,
+html body .bg-amber-50\/60 {
+    background-color: var(--warn-bg) !important;
+}
+html body .bg-amber-100 {
+    background-color: var(--warn-bg-strong) !important;
+}
+html body .bg-rose-50 {
+    background-color: var(--problem-tint) !important;
+}
+html body .bg-rose-100 {
+    background-color: var(--problem-tint-strong) !important;
+}
+html body .bg-emerald-50 {
+    background-color: var(--profit-tint) !important;
+}
+html body .bg-emerald-100 {
+    background-color: var(--profit-tint-strong) !important;
+}
+html body .bg-indigo-50 {
+    background-color: var(--balance-tint) !important;
+}
+html body .bg-indigo-100 {
+    background-color: var(--balance-tint-strong) !important;
+}
+html body .bg-slate-900,
+html body .bg-zinc-900 {
+    background-color: var(--btn-bg) !important;
+    color: var(--btn-text) !important;
+}
+html body .bg-slate-900 .text-white,
+html body .bg-zinc-900 .text-white {
+    color: var(--btn-text) !important;
+}
+
+html body .hover\:bg-slate-50:hover,
+html body .hover\:bg-slate-100:hover,
+html body .hover\:bg-zinc-50:hover,
+html body .hover\:bg-white:hover {
+    background-color: var(--row-hover) !important;
+}
+html body .hover\:bg-slate-300:hover {
+    background-color: var(--surface-border) !important;
+}
+html body .hover\:bg-indigo-50:hover {
+    background-color: var(--balance-tint) !important;
+}
+html body .hover\:bg-amber-100:hover {
+    background-color: var(--warn-bg-strong) !important;
+}
+html body .hover\:bg-rose-50:hover {
+    background-color: var(--problem-tint) !important;
+}
+html body .hover\:bg-rose-100:hover {
+    background-color: var(--problem-tint-strong) !important;
+}
+html body .hover\:bg-emerald-100:hover {
+    background-color: var(--profit-tint-strong) !important;
+}
+html body .hover\:bg-slate-800:hover,
+html body .hover\:bg-zinc-800:hover {
+    background-color: var(--btn-bg) !important;
+    opacity: 0.88;
+}
+
+html body .border-slate-100,
+html body .border-slate-200,
+html body .border-zinc-100,
+html body .border-zinc-200 {
+    border-color: var(--divider) !important;
+}
+html body .border-slate-300,
+html body .border-slate-400,
+html body .border-zinc-300,
+html body .border-zinc-400 {
+    border-color: var(--input-border) !important;
+}
+html body .border-slate-900,
+html body .border-zinc-900 {
+    border-color: var(--btn-bg) !important;
+}
+html body .border-rose-100,
+html body .border-rose-200,
+html body .border-rose-300,
+html body .border-rose-400 {
+    border-color: var(--negative-border) !important;
+}
+html body .border-emerald-100,
+html body .border-emerald-200,
+html body .border-emerald-300 {
+    border-color: var(--profit-border) !important;
+}
+html body .border-emerald-500 {
+    border-color: var(--profit) !important;
+}
+html body .border-amber-100,
+html body .border-amber-200,
+html body .border-amber-300 {
+    border-color: var(--warn-border) !important;
+}
+html body .border-indigo-100,
+html body .border-indigo-200,
+html body .border-indigo-300 {
+    border-color: var(--balance-border) !important;
+}
+html body .border-indigo-500 {
+    border-color: var(--balance) !important;
+}
+html body .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html body .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+html body .divide-zinc-100 > :not([hidden]) ~ :not([hidden]),
+html body .divide-zinc-200 > :not([hidden]) ~ :not([hidden]) {
+    border-color: var(--divider) !important;
+}
+html body .divide-amber-200\/70 > :not([hidden]) ~ :not([hidden]) {
+    border-color: var(--warn-border) !important;
+}
+html body .ring-slate-100 {
+    --tw-ring-color: var(--glass-border) !important;
+}
+html body .focus\:ring-indigo-500:focus,
+html body .focus\:ring-indigo-100:focus,
+html body .focus\:ring-indigo-200:focus,
+html body .focus\:ring-zinc-900\/10:focus,
+html body .focus\:ring-zinc-900\/20:focus,
+html body .focus\:ring-slate-900\/10:focus,
+html body .focus\:ring-slate-900\/20:focus {
+    --tw-ring-color: var(--focus-ring) !important;
+}
+html body .focus\:ring-offset-2:focus {
+    --tw-ring-offset-color: var(--glass-solid) !important;
+}
+
+/* Form controls inherit the active theme, including JS-created rows. */
+html body input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="file"]):not([type="range"]):not([type="color"]),
+html body select,
+html body textarea {
+    background-color: var(--input-bg) !important;
+    color: var(--text-main) !important;
+    border-color: var(--input-border) !important;
+}
+html body input::placeholder,
+html body textarea::placeholder {
+    color: var(--text-placeholder) !important;
+    opacity: 1;
+}
+html body select option {
+    background-color: var(--glass-solid);
+    color: var(--text-main);
+}
+html body input:focus,
+html body select:focus,
+html body textarea:focus {
+    border-color: var(--focus) !important;
+}
+html body input[type="checkbox"],
+html body input[type="radio"] {
+    accent-color: var(--balance);
+}
+html body input:disabled,
+html body select:disabled,
+html body textarea:disabled {
+    background-color: var(--surface-muted) !important;
+    color: var(--text-secondary) !important;
+    opacity: 0.7;
+}
+
+/* Sticky cells need an opaque fill so scrolling rows do not show through. */
+html body .sticky.bg-white,
+html body .sticky.bg-slate-50,
+html body .sticky.bg-zinc-50 {
+    background-color: var(--glass-solid) !important;
+}
+
+/* Mobile profit-sheet cards: theme the hard-coded label/border colours. */
+@media (max-width: 639px) {
+    html body .sheet-responsive-table tbody tr {
+        border-bottom-color: var(--divider) !important;
+    }
+    html body .sheet-responsive-table td::before {
+        color: var(--text-secondary) !important;
+    }
+    html body .sheet-responsive-table .sheet-product-cell {
+        border-bottom-color: var(--divider) !important;
+    }
 }
 
 /* ---------- Mobile: shop table rows become cards ---------- */

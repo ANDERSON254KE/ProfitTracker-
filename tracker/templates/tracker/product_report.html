@@ -203,10 +203,16 @@
     var A = JSON.parse(payloadEl.textContent);
     var PALETTE = ['#4f46e5', '#16a34a', '#d97706', '#0891b2', '#dc2626',
                    '#9333ea', '#65a30d', '#0e7490', '#be123c', '#7c3aed'];
-    var GRID = 'rgba(24, 24, 27, .07)';
+    var rootStyle = getComputedStyle(document.documentElement);
+    function cssVar(name, fallback) {
+        return (rootStyle.getPropertyValue(name) || '').trim() || fallback;
+    }
+    var GRID = cssVar('--chart-grid', 'rgba(24, 24, 27, .07)');
+    var TEXT = cssVar('--text-secondary', '#64748b');
+    var POINT_BORDER = cssVar('--glass-solid', '#ffffff');
 
     Chart.defaults.font.family = "Inter, system-ui, sans-serif";
-    Chart.defaults.color = '#64748b';
+    Chart.defaults.color = TEXT;
 
     function money(v) {
         return 'KSh ' + Number(v).toLocaleString('en-KE', {
@@ -253,7 +259,7 @@
                     backgroundColor: A.shop_profits.labels.map(function (_, i) {
                         return PALETTE[i % PALETTE.length];
                     }),
-                    borderColor: '#ffffff', borderWidth: 2
+                    borderColor: POINT_BORDER, borderWidth: 2
                 }]
             },
             options: {

@@ -368,10 +368,15 @@
     if (!payloadEl || typeof Chart === 'undefined') return;
     var C = JSON.parse(payloadEl.textContent);
     var PALETTE = ['#4f46e5', '#16a34a', '#d97706', '#0891b2'];
-    var GRID = 'rgba(24, 24, 27, .07)';
+    var rootStyle = getComputedStyle(document.documentElement);
+    function cssVar(name, fallback) {
+        return (rootStyle.getPropertyValue(name) || '').trim() || fallback;
+    }
+    var GRID = cssVar('--chart-grid', 'rgba(24, 24, 27, .07)');
+    var TEXT = cssVar('--text-secondary', '#64748b');
 
     Chart.defaults.font.family = "Inter, system-ui, sans-serif";
-    Chart.defaults.color = '#64748b';
+    Chart.defaults.color = TEXT;
 
     function money(v) {
         return 'KSh ' + Number(v).toLocaleString('en-KE', {
