@@ -6,181 +6,204 @@
 {% block content %}
 <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
     <div>
-        <h1 class="text-2xl font-bold tracking-tight text-slate-900">All Shops Overview</h1>
-        <p class="text-sm text-slate-500">Live performance across every branch</p>
+        <h1 class="text-2xl font-bold tracking-tight t-main">All Shops Overview</h1>
+        <p class="mt-1 text-sm t-sec">Live performance across every branch</p>
     </div>
-    <div class="flex flex-wrap gap-2">
-        <a href="{% url 'stock_alerts' %}"
-           class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700 shadow-sm hover:bg-amber-100">
+    <div class="flex flex-wrap items-center gap-2">
+        <a href="{% url 'stock_alerts' %}" class="lg-btn lg-btn-warn">
             Alerts{% if stock_alert_count %} ({{ stock_alert_count }}){% endif %}
         </a>
-        <a href="{% url 'orders' %}"
-           class="rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 shadow-sm hover:bg-indigo-100">
-            Orders
-        </a>
-        <a href="{% url 'worker_profiles' %}"
-           class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
-            Profiles
-        </a>
-        <a href="{% url 'shop_pricing' %}"
-           class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
-            Manage Pricing
-        </a>
+        <a href="{% url 'orders' %}" class="lg-btn">Orders</a>
+        <a href="{% url 'worker_profiles' %}" class="lg-btn">Profiles</a>
+        <a href="{% url 'shop_pricing' %}" class="lg-btn lg-btn-primary">Manage Pricing</a>
     </div>
 </div>
 
-<section class="rounded-xl bg-white p-5 shadow">
-    <div class="flex flex-wrap items-start justify-between gap-3">
+<section aria-labelledby="latest-day-title">
+    <div class="glass-card lg-toolbar">
         <div>
-            <h2 class="text-base font-semibold text-slate-900">Latest trading day (all shops)</h2>
-            <p class="text-xs text-slate-500">Shows each shop's most recent submitted day by default. Pick an earlier date to view that day's sales.</p>
+            <h2 id="latest-day-title" class="lg-title">Latest trading day (all shops)</h2>
+            <p class="lg-sub">Shows each shop's most recent submitted day by default. Pick an earlier date to view that day's sales.</p>
         </div>
         {% if latest_day_label %}
         <div class="flex flex-wrap items-center gap-2">
             {% if latest_day_older %}
-            <a href="?sales_date={{ latest_day_older|date:'Y-m-d' }}"
-               class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+            <a href="?sales_date={{ latest_day_older|date:'Y-m-d' }}" class="lg-btn">
                 ← {{ latest_day_older|date:"D d M" }}
             </a>
             {% endif %}
-            <form method="get" class="flex items-center gap-1">
+            <form method="get" class="flex items-center gap-2">
                 <input type="date" name="sales_date"
                        value="{{ latest_day_label|date:'Y-m-d' }}"
                        min="{{ latest_day_min|date:'Y-m-d' }}"
                        max="{{ latest_day_max|date:'Y-m-d' }}"
-                       class="rounded-lg border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-                <button type="submit"
-                        class="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-700">
-                    View
-                </button>
+                       class="lg-input" aria-label="Sales date">
+                <button type="submit" class="lg-btn lg-btn-primary">View</button>
             </form>
             {% if latest_day_newer %}
-            <a href="?sales_date={{ latest_day_newer|date:'Y-m-d' }}"
-               class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+            <a href="?sales_date={{ latest_day_newer|date:'Y-m-d' }}" class="lg-btn">
                 {{ latest_day_newer|date:"D d M" }} →
             </a>
             {% endif %}
         </div>
         {% endif %}
     </div>
+
     <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div class="rounded-lg bg-slate-50 p-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total sales</p>
-            <p class="mt-1 text-lg font-bold text-slate-900">{{ latest_day_totals.sales|ksh }}</p>
+        <div class="glass-card summary-card summary-sales">
+            <span class="summary-icon" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18.75a60.07 60.07 0 0 1 15.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 0 1 3 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 0 0-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 0 1-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 0 0 3 15h-.75M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm3 0h.008v.008H18V10.5Zm-12 0h.008v.008H6V10.5Z" />
+                </svg>
+            </span>
+            <p class="summary-label">Total sales</p>
+            <p class="summary-value">{{ latest_day_totals.sales|ksh }}</p>
         </div>
-        <div class="rounded-lg bg-slate-50 p-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total M-Pesa</p>
-            <p class="mt-1 text-lg font-bold text-slate-900">{{ latest_day_totals.mpesa|ksh }}</p>
+        <div class="glass-card summary-card summary-mpesa">
+            <span class="summary-icon" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 0 0 6 3.75v16.5a2.25 2.25 0 0 0 2.25 2.25h7.5A2.25 2.25 0 0 0 18 20.25V3.75a2.25 2.25 0 0 0-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" />
+                </svg>
+            </span>
+            <p class="summary-label">Total M-Pesa</p>
+            <p class="summary-value">{{ latest_day_totals.mpesa|ksh }}</p>
         </div>
-        <div class="rounded-lg bg-slate-50 p-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total cash</p>
-            <p class="mt-1 text-lg font-bold text-slate-900">{{ latest_day_totals.cash|ksh }}</p>
+        <div class="glass-card summary-card summary-cash">
+            <span class="summary-icon" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a2.25 2.25 0 0 0-2.25-2.25H15a3 3 0 1 1-6 0H5.25A2.25 2.25 0 0 0 3 12m18 0v6a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 18v-6m18 0V9M3 12V9m18 0a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 9m18 0V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v3" />
+                </svg>
+            </span>
+            <p class="summary-label">Total cash</p>
+            <p class="summary-value">{{ latest_day_totals.cash|ksh }}</p>
         </div>
-        <div class="rounded-lg bg-slate-50 p-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total expenses</p>
-            <p class="mt-1 text-lg font-bold text-rose-600">{{ latest_day_totals.expenses|ksh }}</p>
+        <div class="glass-card summary-card summary-expenses">
+            <span class="summary-icon" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6 9 12.75l4.286-4.286a11.948 11.948 0 0 1 4.306 6.43l.776 2.898m0 0 3.182-5.511m-3.182 5.51-5.522-3.182" />
+                </svg>
+            </span>
+            <p class="summary-label">Total expenses</p>
+            <p class="summary-value val-neg">{{ latest_day_totals.expenses|ksh }}</p>
         </div>
-        <div class="rounded-lg bg-slate-50 p-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total profit</p>
-            <p class="mt-1 text-lg font-bold {% if latest_day_totals.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ latest_day_totals.profit|ksh }}</p>
+        <div class="glass-card summary-card summary-profit">
+            <span class="summary-icon" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18 9 11.25l4.306 4.306a11.95 11.95 0 0 1 5.814-5.518l2.74-1.22m0 0-5.94-2.281m5.94 2.28-2.28 5.941" />
+                </svg>
+            </span>
+            <p class="summary-label">Total profit</p>
+            <p class="summary-value {% if latest_day_totals.profit < 0 %}val-neg{% else %}val-profit{% endif %}">{{ latest_day_totals.profit|ksh }}</p>
         </div>
-        <div class="rounded-lg bg-indigo-50 p-3">
-            <p class="text-[10px] font-semibold uppercase tracking-wide text-indigo-500">Balance carried forward</p>
-            <p class="mt-1 text-lg font-bold {% if latest_day_totals.balance < 0 %}text-rose-600{% else %}text-indigo-700{% endif %}">{{ latest_day_totals.balance|ksh }}</p>
+        <div class="glass-card summary-card summary-balance">
+            <span class="summary-icon" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                </svg>
+            </span>
+            <p class="summary-label">Balance carried forward</p>
+            <p class="summary-value {% if latest_day_totals.balance < 0 %}val-neg{% else %}val-balance{% endif %}">{{ latest_day_totals.balance|ksh }}</p>
         </div>
     </div>
-    <div class="mt-4 overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-sm">
-            <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                    <th class="px-3 py-2 text-left font-semibold">Shop</th>
-                    <th class="px-3 py-2 text-left font-semibold">Date</th>
-                    <th class="px-3 py-2 text-right font-semibold">Sales</th>
-                    <th class="px-3 py-2 text-right font-semibold">M-Pesa</th>
-                    <th class="px-3 py-2 text-right font-semibold">Cash</th>
-                    <th class="px-3 py-2 text-right font-semibold">Expenses</th>
-                    <th class="px-3 py-2 text-right font-semibold">Profit</th>
-                    <th class="px-3 py-2 text-right font-semibold">Balance c/f</th>
-                    <th class="px-3 py-2 text-left font-semibold">Messages</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-                {% for row in latest_day_rows %}
-                <tr class="align-top {% if row.problem %}bg-rose-50 hover:bg-rose-100{% else %}hover:bg-slate-50{% endif %}">
-                    <td class="px-3 py-2 font-medium text-slate-900">
-                        <a href="{% url 'shop_detail' row.shop.pk %}" class="text-slate-900 hover:text-indigo-600 hover:underline">{{ row.shop.name }}</a>
-                        {% if row.problem %}
-                        <span class="ml-1 inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700"
-                              title="{{ row.problem_reason }}">
-                            Problem
-                        </span>
-                        {% endif %}
-                    </td>
-                    <td class="px-3 py-2 text-slate-600 whitespace-nowrap">{{ row.date|date:"D d M" }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums">{{ row.sales|ksh }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums">{{ row.mpesa|ksh }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums">{{ row.cash|ksh }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums text-rose-600">{{ row.expenses|ksh }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums font-medium {% if row.profit < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{{ row.profit|ksh }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums font-medium {% if row.balance < 0 %}text-rose-600{% else %}text-indigo-700{% endif %}">{{ row.balance|ksh }}</td>
-                    <td class="px-3 py-2 text-xs text-slate-700 min-w-[16rem] break-words whitespace-pre-wrap">
-                        {% if row.deposit_message %}
-                            <p><span class="font-semibold text-slate-500">Deposit:</span> {{ row.deposit_message }}</p>
-                        {% endif %}
-                        {% if row.after_business_message %}
-                            <p class="{% if row.deposit_message %}mt-1{% endif %}"><span class="font-semibold text-slate-500">Post-biashara:</span> {{ row.after_business_message }}</p>
-                        {% endif %}
-                        {% if not row.deposit_message and not row.after_business_message %}
-                            <span class="text-slate-400">—</span>
-                        {% endif %}
-                    </td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="9" class="px-3 py-4 text-center text-slate-500">
-                    {% if latest_day_label %}No sales recorded for {{ latest_day_label|date:"D d M Y" }}.{% else %}No sales recorded yet.{% endif %}
-                </td></tr>
-                {% endfor %}
-            </tbody>
-        </table>
+
+    <div class="glass-card table-card shop-table-card mt-4">
+        <div class="overflow-x-auto">
+            <table class="shop-table min-w-full">
+                <thead>
+                    <tr>
+                        <th scope="col">Shop</th>
+                        <th scope="col">Date</th>
+                        <th scope="col" class="num-h">Sales</th>
+                        <th scope="col" class="num-h">M-Pesa</th>
+                        <th scope="col" class="num-h">Cash</th>
+                        <th scope="col" class="num-h">Expenses</th>
+                        <th scope="col" class="num-h">Profit</th>
+                        <th scope="col" class="num-h">Balance c/f</th>
+                        <th scope="col">Messages</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in latest_day_rows %}
+                    <tr class="shop-row {% if row.problem %}row-problem{% endif %}">
+                        <td class="cell-shop" data-label="Shop">
+                            <a href="{% url 'shop_detail' row.shop.pk %}" class="shop-link">{{ row.shop.name }}</a>
+                            {% if row.problem %}
+                            <span class="badge-problem" title="{{ row.problem_reason }}">Problem</span>
+                            {% endif %}
+                        </td>
+                        <td class="cell-date" data-label="Date">{{ row.date|date:"D d M" }}</td>
+                        <td class="num" data-label="Sales">{{ row.sales|ksh }}</td>
+                        <td class="num" data-label="M-Pesa">{{ row.mpesa|ksh }}</td>
+                        <td class="num" data-label="Cash">{{ row.cash|ksh }}</td>
+                        <td class="num val-neg" data-label="Expenses">{{ row.expenses|ksh }}</td>
+                        <td class="num font-semibold {% if row.profit < 0 %}val-neg{% else %}val-profit{% endif %}" data-label="Profit">{{ row.profit|ksh }}</td>
+                        <td class="num font-semibold {% if row.balance < 0 %}val-neg{% else %}val-balance{% endif %}" data-label="Balance c/f">{{ row.balance|ksh }}</td>
+                        <td class="cell-messages" data-label="Messages">
+                            {% if row.deposit_message or row.after_business_message %}
+                            <button type="button" class="lg-btn lg-btn-sm msg-toggle"
+                                    data-msg-toggle aria-expanded="false"
+                                    aria-controls="msg-row-{{ row.shop.pk }}">View message</button>
+                            {% else %}
+                            <span class="t-sec">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% if row.deposit_message or row.after_business_message %}
+                    <tr class="msg-expand" id="msg-row-{{ row.shop.pk }}" hidden>
+                        <td colspan="9" class="msg-expand-cell">
+                            {% if row.deposit_message %}
+                            <p><span class="msg-kind">Deposit</span><span class="msg-body">{{ row.deposit_message }}</span></p>
+                            {% endif %}
+                            {% if row.after_business_message %}
+                            <p><span class="msg-kind">Post-biashara</span><span class="msg-body">{{ row.after_business_message }}</span></p>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endif %}
+                    {% empty %}
+                    <tr class="empty-row"><td colspan="9">
+                        {% if latest_day_label %}No sales recorded for {{ latest_day_label|date:"D d M Y" }}.{% else %}No sales recorded yet.{% endif %}
+                    </td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
 </section>
 
 {# ---- Shop cards ---- #}
 <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {% for row in shop_rows %}
-    <a href="{% url 'shop_detail' row.shop.pk %}"
-       class="group rounded-xl bg-white p-5 shadow transition hover:-translate-y-0.5 hover:shadow-lg">
-        <h2 class="text-base font-semibold text-slate-900 group-hover:text-indigo-600">{{ row.shop.name }}</h2>
-        <p class="text-xs text-slate-500">{{ row.shop.location|default:"—" }}</p>
-        <p class="mt-3 text-xs font-medium text-indigo-600">
-            View shop report →
-        </p>
+    <a href="{% url 'shop_detail' row.shop.pk %}" class="glass-card shop-card">
+        <h2 class="shop-card-name">{{ row.shop.name }}</h2>
+        <p class="shop-card-location">{{ row.shop.location|default:"—" }}</p>
+        <p class="shop-card-cta">View shop report →</p>
     </a>
     {% empty %}
-    <div class="rounded-xl bg-amber-50 p-6 text-sm text-amber-800 shadow">
+    <div class="glass-card p-6 text-sm t-sec">
         No shops yet. Create them in the admin to start tracking.
     </div>
     {% endfor %}
 </div>
 
 {% if given_out_today %}
-<section class="mt-6 rounded-xl bg-white p-5 shadow">
+<section class="glass-card mt-6 p-5" aria-labelledby="today-sales-title">
     <div>
-        <h2 class="text-base font-semibold text-slate-900">Today's sales</h2>
-        <p class="text-xs text-slate-500">
-            <span class="font-semibold text-slate-700">Given out</span> today, and who received it.
+        <h2 id="today-sales-title" class="lg-title">Today's sales</h2>
+        <p class="lg-sub">
+            <span class="font-semibold t-main">Given out</span> today, and who received it.
         </p>
     </div>
-    <ul class="mt-3 divide-y divide-slate-100">
+    <ul class="mt-2">
         {% for movement in given_out_today %}
-        <li class="flex flex-wrap items-baseline justify-between gap-2 py-2">
-            <p class="text-sm text-slate-800">
+        <li class="today-row">
+            <p class="text-sm">
                 <span class="font-semibold">{{ movement.product.name }}</span>
-                <span class="text-slate-500">· {{ movement.shop.name }}</span>
+                <span class="t-sec">· {{ movement.shop.name }}</span>
             </p>
-            <p class="text-sm text-slate-700">
-                <span class="font-semibold tabular-nums text-rose-600">{{ movement.quantity|units }}</span>
-                {% if movement.party %}<span class="text-slate-500">to {{ movement.party }}</span>{% endif %}
+            <p class="text-sm">
+                <span class="font-semibold t-neg">{{ movement.quantity|units }}</span>
+                {% if movement.party %}<span class="t-sec">to {{ movement.party }}</span>{% endif %}
             </p>
         </li>
         {% endfor %}
@@ -189,64 +212,73 @@
 {% endif %}
 
 {% if message_dates %}
-<section class="mt-6 rounded-xl bg-white p-5 shadow">
-    <div class="flex flex-wrap items-start justify-between gap-3">
+<section class="mt-6" aria-labelledby="messages-title">
+    <div class="glass-card lg-toolbar">
         <div>
-            <h2 class="text-base font-semibold text-slate-900">Transaction &amp; post-biashara messages</h2>
-            <p class="text-xs text-slate-500">M-Pesa/bank and end-of-business messages submitted by managers for their trading days.</p>
+            <h2 id="messages-title" class="lg-title">Transaction &amp; post-biashara messages</h2>
+            <p class="lg-sub">M-Pesa/bank and end-of-business messages submitted by managers for their trading days.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
             {% if older_message_date %}
-            <a href="?messages_date={{ older_message_date|date:'Y-m-d' }}"
-               class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+            <a href="?messages_date={{ older_message_date|date:'Y-m-d' }}" class="lg-btn">
                 ← {{ older_message_date|date:"D d M" }}
             </a>
             {% endif %}
-            <form method="get" class="flex items-center gap-1">
+            <form method="get" class="flex items-center gap-2">
                 <input type="date" name="messages_date"
                        value="{{ selected_message_date|date:'Y-m-d' }}"
                        min="{{ oldest_message_date|date:'Y-m-d' }}"
                        max="{{ latest_message_date|date:'Y-m-d' }}"
-                       class="rounded-lg border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-                <button type="submit"
-                        class="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-700">
-                    View
-                </button>
+                       class="lg-input" aria-label="Messages date">
+                <button type="submit" class="lg-btn lg-btn-primary">View</button>
             </form>
             {% if newer_message_date %}
-            <a href="?messages_date={{ newer_message_date|date:'Y-m-d' }}"
-               class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+            <a href="?messages_date={{ newer_message_date|date:'Y-m-d' }}" class="lg-btn">
                 {{ newer_message_date|date:"D d M" }} →
             </a>
             {% endif %}
         </div>
     </div>
-    <p class="mt-3 text-xs font-medium text-slate-500">
+    <p class="mt-3 text-xs font-semibold uppercase tracking-wide t-sec">
         Messages for {{ selected_message_date|date:"l, d F Y" }}
     </p>
     {% if recent_deposits %}
-    <ul class="mt-1 divide-y divide-slate-100">
+    <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
         {% for deposit in recent_deposits %}
-        <li class="py-3">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <p class="text-sm font-semibold text-slate-900">{{ deposit.shop.name }}</p>
-                <p class="text-xs text-slate-500">
-                    {% if deposit.recorded_by %} {{ deposit.recorded_by.get_full_name|default:deposit.recorded_by.username }}{% endif %}
-                </p>
+        {% if deposit.deposit_message %}
+        <article class="glass-card msg-card" data-msg-card>
+            <div class="msg-head">
+                <div>
+                    <p class="msg-shop">{{ deposit.shop.name }}</p>
+                    {% if deposit.recorded_by %}
+                    <p class="msg-manager">{{ deposit.recorded_by.get_full_name|default:deposit.recorded_by.username }}</p>
+                    {% endif %}
+                </div>
+                <span class="msg-kind">Deposit</span>
             </div>
-            {% if deposit.deposit_message %}
-            <p class="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{{ deposit.deposit_message }}</p>
-            {% endif %}
-            {% if deposit.after_business_message %}
-            <p class="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">
-                <span class="font-semibold text-slate-500">Post-biashara:</span> {{ deposit.after_business_message }}
-            </p>
-            {% endif %}
-        </li>
+            <p class="msg-meta" data-msg-meta hidden></p>
+            <p class="msg-text">{{ deposit.deposit_message }}</p>
+        </article>
+        {% endif %}
+        {% if deposit.after_business_message %}
+        <article class="glass-card msg-card" data-msg-card>
+            <div class="msg-head">
+                <div>
+                    <p class="msg-shop">{{ deposit.shop.name }}</p>
+                    {% if deposit.recorded_by %}
+                    <p class="msg-manager">{{ deposit.recorded_by.get_full_name|default:deposit.recorded_by.username }}</p>
+                    {% endif %}
+                </div>
+                <span class="msg-kind">Post-biashara</span>
+            </div>
+            <p class="msg-meta" data-msg-meta hidden></p>
+            <p class="msg-text">{{ deposit.after_business_message }}</p>
+        </article>
+        {% endif %}
         {% endfor %}
-    </ul>
+    </div>
     {% else %}
-    <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-sm text-slate-500">
+    <p class="glass-card mt-3 px-4 py-5 text-sm t-sec">
         No messages were submitted on this date.
     </p>
     {% endif %}
@@ -254,35 +286,32 @@
 {% endif %}
 
 {% if stock_alerts %}
-<section class="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-5 shadow-sm">
+<section class="glass-card warn-card mt-6 p-5" aria-labelledby="stock-alerts-title">
     <div class="flex items-start justify-between gap-3">
         <div>
-            <h2 class="text-base font-semibold text-amber-900">Stock count alerts</h2>
-            <p class="text-xs text-amber-800">Opening stock typed on the daily sheet differs from the shop's previous closing stock.</p>
+            <h2 id="stock-alerts-title" class="text-base font-semibold t-warn-strong">Stock count alerts</h2>
+            <p class="mt-1 text-xs t-warn">Opening stock typed on the daily sheet differs from the shop's previous closing stock.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-            <a href="{% url 'stock_alerts' %}" class="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-100">
+            <a href="{% url 'stock_alerts' %}" class="lg-btn lg-btn-sm lg-btn-warn">
                 {{ stock_alerts|length }} alert{{ stock_alerts|length|pluralize }} · View all
             </a>
             <form method="post" action="{% url 'stock_alert_dismiss_all' %}"
                   onsubmit="return confirm('Dismiss all stock count alerts?');">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{% url 'owner_dashboard' %}">
-                <button type="submit"
-                        class="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-100">
-                    Dismiss all
-                </button>
+                <button type="submit" class="lg-btn lg-btn-sm lg-btn-warn">Dismiss all</button>
             </form>
         </div>
     </div>
-    <ul class="mt-3 divide-y divide-amber-200/70">
+    <ul class="mt-3">
         {% for alert in stock_alerts %}
-        <li class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 py-2 text-sm">
-            <a href="{% url 'stock_alerts' %}?shop={{ alert.shop.pk }}" class="flex-1 rounded-lg px-1 py-0.5 hover:bg-amber-100/60">
-                <span class="font-medium text-amber-900">{{ alert.shop.name }} · {{ alert.product.name }}
-                    <span class="font-normal text-amber-700">· {{ alert.date|date:"D d M" }}</span>
+        <li class="alert-row">
+            <a href="{% url 'stock_alerts' %}?shop={{ alert.shop.pk }}" class="alert-link">
+                <span class="font-medium t-warn-strong">{{ alert.shop.name }} · {{ alert.product.name }}
+                    <span class="font-normal t-warn">· {{ alert.date|date:"D d M" }}</span>
                 </span>
-                <div class="text-amber-800">opened at <strong>{{ alert.opening|units }}</strong>, but {{ alert.previous_date|date:"D d M" }} closed at <strong>{{ alert.previous|units }}</strong></div>
+                <div class="t-warn">opened at <strong>{{ alert.opening|units }}</strong>, but {{ alert.previous_date|date:"D d M" }} closed at <strong>{{ alert.previous|units }}</strong></div>
             </a>
             <form method="post" action="{% url 'stock_alert_dismiss' %}">
                 {% csrf_token %}
@@ -293,8 +322,7 @@
                 <input type="hidden" name="previous_date" value="{{ alert.previous_date|date:'Y-m-d' }}">
                 <input type="hidden" name="opening_stock" value="{{ alert.opening }}">
                 <input type="hidden" name="previous_closing_stock" value="{{ alert.previous }}">
-                <button type="submit" title="Dismiss alert" aria-label="Dismiss alert"
-                        class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-amber-300 bg-white text-amber-700 hover:bg-amber-100">×</button>
+                <button type="submit" title="Dismiss alert" aria-label="Dismiss alert" class="alert-dismiss">×</button>
             </form>
         </li>
         {% endfor %}
@@ -303,36 +331,32 @@
 {% endif %}
 
 {# ---- Last 7 days ---- #}
-<div class="mt-6 rounded-xl bg-white shadow">
-    <div class="border-b border-slate-200 px-5 py-4">
-        <h2 class="text-base font-semibold text-slate-900">Last 7 days</h2>
+<div class="glass-card table-card mt-6">
+    <div class="card-head">
+        <h2 class="lg-title">Last 7 days</h2>
     </div>
     <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-sm">
-            <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+        <table class="trend-table min-w-full">
+            <thead>
                 <tr>
-                    <th class="px-5 py-3 text-left font-semibold">Date</th>
+                    <th scope="col">Date</th>
                     {% for shop in shops %}
-                        <th class="px-5 py-3 text-right font-semibold">{{ shop.name }}</th>
+                        <th scope="col">{{ shop.name }}</th>
                     {% endfor %}
-                    <th class="px-5 py-3 text-right font-semibold">Day Total</th>
+                    <th scope="col">Day Total</th>
                 </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100">
+            <tbody>
                 {% for row in trend_rows %}
-                    <tr class="{% if row.is_today %}bg-indigo-50{% else %}hover:bg-slate-50{% endif %}">
-                        <td class="whitespace-nowrap px-5 py-3 font-medium text-slate-900">
+                    <tr class="trend-row {% if row.is_today %}trend-row-today{% endif %}">
+                        <td class="trend-date">
                             {{ row.date|date:"D d M" }}
-                            {% if row.is_today %}<span class="ml-1 text-xs text-indigo-600">today</span>{% endif %}
+                            {% if row.is_today %}<span class="trend-today-tag">today</span>{% endif %}
                         </td>
                         {% for cell in row.cells %}
-                            <td class="px-5 py-3 text-right {% if cell < 0 %}text-rose-600{% else %}text-slate-700{% endif %}">
-                                {{ cell|ksh }}
-                            </td>
+                            <td class="num {% if cell < 0 %}val-neg{% endif %}">{{ cell|ksh }}</td>
                         {% endfor %}
-                        <td class="px-5 py-3 text-right font-semibold {% if row.day_total < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
-                            {{ row.day_total|ksh }}
-                        </td>
+                        <td class="num font-semibold {% if row.day_total < 0 %}val-neg{% else %}val-profit{% endif %}">{{ row.day_total|ksh }}</td>
                     </tr>
                 {% endfor %}
             </tbody>
@@ -342,3 +366,97 @@
 
 {% endblock %}
 
+{% block scripts %}
+<script>
+(function () {
+    // Expand / collapse a shop row's message panel.
+    document.querySelectorAll('[data-msg-toggle]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var id = btn.getAttribute('aria-controls');
+            var panel = id ? document.getElementById(id) : null;
+            if (!panel) return;
+            var open = !panel.hasAttribute('hidden');
+            if (open) {
+                panel.setAttribute('hidden', '');
+                btn.setAttribute('aria-expanded', 'false');
+                btn.textContent = 'View message';
+            } else {
+                panel.removeAttribute('hidden');
+                btn.setAttribute('aria-expanded', 'true');
+                btn.textContent = 'Hide message';
+            }
+        });
+    });
+
+    // Pull the amount and time out of a message only when each is
+    // unambiguous; the full original message is always shown untouched.
+    function parseMeta(text) {
+        if (!text) return { amount: '', time: '' };
+        var amounts = [];
+        var amountRe = /\b(?:ksh|kes)\.?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/gi;
+        var match;
+        while ((match = amountRe.exec(text)) !== null) {
+            var value = Number(match[1].replace(/,/g, ''));
+            if (isFinite(value)) {
+                var key = value.toFixed(2);
+                if (amounts.indexOf(key) === -1) amounts.push(key);
+            }
+        }
+        var times = [];
+        var timeRe = /\b([0-9]{1,2}:[0-9]{2}\s*(?:a\.?m\.?|p\.?m\.?))/gi;
+        while ((match = timeRe.exec(text)) !== null) {
+            var label = match[1]
+                .replace(/\./g, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toUpperCase()
+                .replace(/\s*([AP])M$/, ' $1M');
+            if (times.indexOf(label) === -1) times.push(label);
+        }
+        if (!times.length) {
+            var time24 = /\b([01]?[0-9]|2[0-3]):([0-5][0-9])\b/g;
+            while ((match = time24.exec(text)) !== null) {
+                if (times.indexOf(match[0]) === -1) times.push(match[0]);
+            }
+        }
+        var amount = '';
+        if (amounts.length === 1) {
+            amount = 'KSh ' + Number(amounts[0]).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+        }
+        var time = times.length === 1 ? times[0] : '';
+        return { amount: amount, time: time };
+    }
+
+    document.querySelectorAll('[data-msg-card]').forEach(function (card) {
+        var text = card.querySelector('.msg-text');
+        var meta = card.querySelector('[data-msg-meta]');
+        if (!text || !meta) return;
+        var parsed = parseMeta(text.textContent || '');
+        var parts = [];
+        if (parsed.amount) parts.push(parsed.amount);
+        if (parsed.time) parts.push(parsed.time);
+        if (!parts.length) {
+            meta.hidden = true;
+            return;
+        }
+        meta.textContent = '';
+        parts.forEach(function (part, index) {
+            if (index > 0) {
+                var sep = document.createElement('span');
+                sep.className = 'msg-meta-sep';
+                sep.setAttribute('aria-hidden', 'true');
+                sep.textContent = ' · ';
+                meta.appendChild(sep);
+            }
+            var span = document.createElement('span');
+            span.textContent = part;
+            meta.appendChild(span);
+        });
+        meta.hidden = false;
+    });
+})();
+</script>
+{% endblock %}
