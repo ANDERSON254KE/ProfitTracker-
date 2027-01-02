@@ -31,6 +31,7 @@ from ..mixins import (
 from ..models import (
     DailySale,
     SheetEditRequest,
+    ShopBillOut,
     ShopDailyCash,
     ShopDailyProfit,
     ShopExpense,
@@ -45,6 +46,7 @@ from .helpers import (
     _daily_sheet_openings,
     _input_value,
     _money,
+    _parse_bill_out_input,
     _parse_date,
     _parse_money_input,
     _save_shop_daily_profit,
@@ -496,7 +498,17 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
             day = req_obj.sale_date
             form = DailySalesSheetForm(post, shop=req_obj.shop, openings=_daily_sheet_openings(req_obj.shop, day), day=day)
             cash_form = ShopDailyCashForm(post)
-            if not form.is_valid() or not cash_form.is_valid():
+            (
+                bill_out_items,
+                bill_out_total,
+                bill_out_errors,
+                bill_out_list_posted,
+            ) = _parse_bill_out_input(post)
+            if (
+                not form.is_valid()
+                or not cash_form.is_valid()
+                or bill_out_errors
+            ):
                 messages.error(request, "Could not apply the requested edit (data is no longer valid).")
                 return redirect("stock_alerts")
             form.save(recorder=req_obj.requested_by)
@@ -504,12 +516,40 @@ class ReviewSheetEditRequestView(OwnerRequiredMixin, View):
                 shop=req_obj.shop, cash_date=day, defaults={"recorded_by": req_obj.requested_by}
             )
             cash_data = cash_form.cleaned_data
+            bill_out_amount = (
+                bill_out_total if bill_out_total is not None else Decimal("0.00")
+            )
             cash_obj.mpesa = cash_data.get("mpesa") or Decimal("0.00")
-            cash_obj.bill_out = cash_data.get("bill_out") or Decimal("0.00")
+            cash_obj.bill_out = bill_out_amount
             cash_obj.bill_paid = cash_data.get("bill_paid") or Decimal("0.00")
             cash_obj.deposit_message = (cash_data.get("deposit_message") or "").strip()
             cash_obj.recorded_by = req_obj.requested_by
             cash_obj.save()
+            if bill_out_list_posted:
+                ShopBillOut.objects.filter(shop=req_obj.shop, bill_date=day).delete()
+                if bill_out_items:
+                    ShopBillOut.objects.bulk_create(
+                        [
+                            ShopBillOut(
+                                shop=req_obj.shop,
+                                bill_date=day,
+                                description=description,
+                                amount=amount,
+                                recorded_by=req_obj.requested_by,
+                            )
+                            for description, amount in bill_out_items
+                        ]
+                    )
+            elif post.get("bill_out") is not None:
+                ShopBillOut.objects.filter(shop=req_obj.shop, bill_date=day).delete()
+                if bill_out_amount > 0:
+                    ShopBillOut.objects.create(
+                        shop=req_obj.shop,
+                        bill_date=day,
+                        description="Bill out",
+                        amount=bill_out_amount,
+                        recorded_by=req_obj.requested_by,
+                    )
             # apply expenses if present
             descriptions = post.getlist("expense_description")
             amounts = post.getlist("expense_amount")

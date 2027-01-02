@@ -780,6 +780,43 @@ class ShopDailyCash(models.Model):
         return f"{self.shop} cash on {self.cash_date}: M-Pesa {self.mpesa}"
 
 
+class ShopBillOut(models.Model):
+    """One item on a shop's bill-out list for a trading day."""
+
+    shop = models.ForeignKey(
+        Shop, on_delete=models.CASCADE, related_name="bill_outs"
+    )
+    bill_date = LocalDateField("Bill Out Date", default=timezone.localdate, db_index=True)
+    description = models.CharField("Description", max_length=200)
+    amount = models.DecimalField(
+        "Amount", max_digits=14, decimal_places=2, validators=MONEY_VALIDATORS
+    )
+    recorded_by = models.ForeignKey(
+        CustomUser, on_delete=models.PROTECT, related_name="recorded_bill_outs"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-bill_date", "-created_at"]
+        indexes = [
+            models.Index(
+                fields=["shop", "-bill_date"],
+                include=["amount"],
+                name="billout_shop_date_idx",
+            ),
+        ]
+
+    @classmethod
+    def total_for_day(cls, shop, day) -> Decimal:
+        total = cls.objects.filter(shop=shop, bill_date=day).aggregate(
+            total=Sum("amount")
+        )["total"]
+        return (total or Decimal("0.00")).quantize(Decimal("0.01"))
+
+    def __str__(self) -> str:
+        return f"{self.description}: {self.amount} at {self.shop} on {self.bill_date}"
+
+
 class ShopDailyProfit(models.Model):
     """Saved daily sales, expense and net-profit calculation for one shop."""
 

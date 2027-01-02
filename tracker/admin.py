@@ -14,6 +14,7 @@ from .models import (
     ManagerShort,
     MasterProduct,
     Shop,
+    ShopBillOut,
     ShopDailyCash,
     ShopDailyProfit,
     ShopExpense,
@@ -104,6 +105,17 @@ class ShopExpenseAdmin(admin.ModelAdmin):
     list_filter = ("shop", "expense_date", "source")
     search_fields = ("description", "recorded_by__username", "manager__username")
     date_hierarchy = "expense_date"
+    readonly_fields = ("created_at",)
+
+
+@admin.register(ShopBillOut)
+class ShopBillOutAdmin(admin.ModelAdmin):
+    """Itemised bill outs recorded against a shop's daily cash sheet."""
+
+    list_display = ("bill_date", "shop", "description", "amount", "recorded_by")
+    list_filter = ("shop", "bill_date")
+    search_fields = ("description", "recorded_by__username")
+    date_hierarchy = "bill_date"
     readonly_fields = ("created_at",)
 
 

@@ -203,9 +203,9 @@
                 </label>
                 <label class="block min-w-0">
                     <span class="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-zinc-500">Bill out</span>
-                    <input id="cash-bill-out" name="bill_out" type="number" inputmode="decimal" min="0" step="0.01"
-                           value="{{ cash_bill_out }}" placeholder="0"
-                           class="h-9 w-full min-w-0 rounded-md border border-zinc-200 bg-white px-2 text-right text-sm tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
+                    <input id="cash-bill-out" type="text" readonly tabindex="-1"
+                           value="{{ cash_bill_out|ksh }}"
+                           class="h-9 w-full min-w-0 rounded-md border border-zinc-200 bg-zinc-100 px-2 text-right text-sm tabular-nums text-zinc-700">
                 </label>
                 <label class="block min-w-0">
                     <span class="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-zinc-500">Bill paid</span>
@@ -256,6 +256,33 @@
                 </button>
                 <input type="hidden" name="expenses" id="expenses-total" value="{{ cash_manual_expenses }}">
             </div>
+
+            <div class="mt-3 border-t border-zinc-100 pt-2">
+                <p class="text-[10px] font-medium uppercase tracking-wide text-zinc-500">Bill outs this day</p>
+                <div id="bill-out-rows" class="mt-1.5">
+                    {% for bill in bill_out_rows %}
+                    <div class="bill-out-row mb-1.5 flex items-center gap-2">
+                        <input type="text" name="bill_out_description" value="{{ bill.description }}" placeholder="e.g. Customer credit"
+                               class="h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
+                        <input type="number" name="bill_out_amount" class="bill-out-amount h-8 w-24 rounded-md border border-zinc-200 bg-white px-2 text-right text-xs tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                               inputmode="decimal" min="0" step="0.01" value="{{ bill.amount }}" placeholder="0">
+                        <button type="button" class="remove-bill-out h-8 w-8 shrink-0 rounded-md border border-zinc-200 bg-white text-zinc-500 hover:bg-rose-50 hover:text-rose-600" aria-label="Remove bill out">×</button>
+                    </div>
+                    {% empty %}
+                    <div class="bill-out-row mb-1.5 flex items-center gap-2">
+                        <input type="text" name="bill_out_description" placeholder="e.g. Customer credit"
+                               class="h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10">
+                        <input type="number" name="bill_out_amount" class="bill-out-amount h-8 w-24 rounded-md border border-zinc-200 bg-white px-2 text-right text-xs tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                               inputmode="decimal" min="0" step="0.01" value="" placeholder="0">
+                        <button type="button" class="remove-bill-out h-8 w-8 shrink-0 rounded-md border border-zinc-200 bg-white text-zinc-500 hover:bg-rose-50 hover:text-rose-600" aria-label="Remove bill out">×</button>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" id="add-bill-out"
+                        class="mt-1 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+                    + Add bill out
+                </button>
+            </div>
             <p class="mt-1.5 text-[10px] text-zinc-500">Balance = cash - total expenses - bill out + bill paid.</p>
         </div>
 
@@ -301,6 +328,9 @@
         const addExpenseButton = document.getElementById("add-expense");
         const expensesTotal = document.getElementById("expenses-total");
         const expensesDisplay = document.getElementById("cash-expenses");
+        const billOutRows = document.getElementById("bill-out-rows");
+        const addBillOutButton = document.getElementById("add-bill-out");
+        const billOutDisplay = document.getElementById("cash-bill-out");
         const autoExpenseTotal = expenseRows
             ? (parseFloat(expenseRows.dataset.autoExpenseTotal || "0") || 0)
             : 0;
@@ -331,6 +361,18 @@
             if (expensesTotal) expensesTotal.value = total.toFixed(2);
             if (expensesDisplay) expensesDisplay.value = "KSh " + money.format(total + autoExpenseTotal);
             return total + autoExpenseTotal;
+        }
+
+        function syncBillOuts() {
+            let total = 0;
+            if (billOutRows) {
+                billOutRows.querySelectorAll(".bill-out-amount").forEach(function (input) {
+                    const value = parseFloat(input.value);
+                    if (!isNaN(value)) total += value;
+                });
+            }
+            if (billOutDisplay) billOutDisplay.value = "KSh " + money.format(total);
+            return total;
         }
 
         function update() {
@@ -399,7 +441,6 @@
         const cashInputs = {
             mpesa: document.getElementById("cash-mpesa"),
             expenses: expensesTotal,
-            billOut: document.getElementById("cash-bill-out"),
             billPaid: document.getElementById("cash-bill-paid")
         };
 
@@ -413,7 +454,7 @@
             };
             const mpesa = value(cashInputs.mpesa);
             const expenses = value(cashInputs.expenses) + autoExpenseTotal;
-            const billOut = value(cashInputs.billOut);
+            const billOut = syncBillOuts();
             const billPaid = value(cashInputs.billPaid);
             const cash = total - mpesa;
             totalEl.value = "KSh " + money.format(total);
@@ -467,6 +508,35 @@
             remove.className = "remove-expense h-8 w-8 shrink-0 rounded-md border border-zinc-200 bg-white text-zinc-500 hover:bg-rose-50 hover:text-rose-600";
             remove.textContent = "×";
             remove.setAttribute("aria-label", "Remove expense");
+
+            row.append(description, amount, remove);
+            return row;
+        }
+
+        function makeBillOutRow() {
+            const row = document.createElement("div");
+            row.className = "bill-out-row mb-1.5 flex items-center gap-2";
+
+            const description = document.createElement("input");
+            description.type = "text";
+            description.name = "bill_out_description";
+            description.placeholder = "e.g. Customer credit";
+            description.className = "h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10";
+
+            const amount = document.createElement("input");
+            amount.type = "number";
+            amount.name = "bill_out_amount";
+            amount.className = "bill-out-amount h-8 w-24 rounded-md border border-zinc-200 bg-white px-2 text-right text-xs tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10";
+            amount.inputMode = "decimal";
+            amount.step = "0.01";
+            amount.min = "0";
+            amount.placeholder = "0";
+
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "remove-bill-out h-8 w-8 shrink-0 rounded-md border border-zinc-200 bg-white text-zinc-500 hover:bg-rose-50 hover:text-rose-600";
+            remove.textContent = "×";
+            remove.setAttribute("aria-label", "Remove bill out");
 
             row.append(description, amount, remove);
             return row;
@@ -567,6 +637,24 @@
                 const row = makeExpenseRow();
                 expenseRows.appendChild(row);
                 row.querySelector('input[name="expense_description"]').focus();
+                update();
+            });
+        }
+
+        if (billOutRows) {
+            billOutRows.addEventListener("input", update);
+            billOutRows.addEventListener("change", update);
+            billOutRows.addEventListener("click", function (event) {
+                if (!event.target.classList.contains("remove-bill-out")) return;
+                event.target.closest(".bill-out-row").remove();
+                update();
+            });
+        }
+        if (addBillOutButton && billOutRows) {
+            addBillOutButton.addEventListener("click", function () {
+                const row = makeBillOutRow();
+                billOutRows.appendChild(row);
+                row.querySelector('input[name="bill_out_description"]').focus();
                 update();
             });
         }

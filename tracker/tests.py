@@ -34,6 +34,7 @@ from tracker.models import (
     ManagerShort,
     MasterProduct,
     Shop,
+    ShopBillOut,
     ShopDailyCash,
     ShopDailyProfit,
     ShopExpense,
@@ -3160,6 +3161,85 @@ class DailySalesSheetTests(BaseDataTestCase):
     def test_owner_is_refused_when_they_have_no_shop(self):
         self.client.force_login(self.owner)
         self.assertEqual(self.client.get(reverse(self.SHEET)).status_code, 403)
+
+    def test_bill_out_rows_are_saved_and_total_the_bill_out(self):
+        self.client.force_login(self.fig_manager)
+        payload = self.stock(self.gilbeys, additional="10", closing="6")
+        payload.update(
+            {
+                "mpesa": "300",
+                "bill_out_description": ["Customer credit", "Damaged stock"],
+                "bill_out_amount": ["60", "40"],
+                "bill_paid": "50",
+            }
+        )
+        response = self.client.post(reverse(self.SHEET), payload)
+        self.assertRedirects(response, reverse(self.SHEET))
+
+        cash = ShopDailyCash.objects.get(shop=self.fig_tree)
+        self.assertEqual(cash.bill_out, Decimal("100.00"))
+        rows = list(
+            ShopBillOut.objects.filter(shop=self.fig_tree).order_by("pk")
+        )
+        self.assertEqual(
+            [(row.description, row.amount) for row in rows],
+            [("Customer credit", Decimal("60.00")), ("Damaged stock", Decimal("40.00"))],
+        )
+
+        page = self.client.get(reverse(self.SHEET))
+        self.assertEqual(page.context["bill_out_rows"][0]["description"], "Customer credit")
+        self.assertEqual(page.context["cash_bill_out"], "100.00")
+        self.assertContains(page, "Bill outs this day")
+        self.assertContains(page, "Customer credit")
+
+    def test_bill_out_rows_are_replaced_on_resubmit(self):
+        self.client.force_login(self.fig_manager)
+        first = self.stock(self.gilbeys, additional="10", closing="6")
+        first.update(
+            {
+                "bill_out_description": ["Old one", "Old two"],
+                "bill_out_amount": ["30", "20"],
+            }
+        )
+        self.client.post(reverse(self.SHEET), first)
+        second = self.stock(self.gilbeys, additional="10", closing="6")
+        second.update({"bill_out_description": ["New one"], "bill_out_amount": ["15"]})
+        self.client.post(reverse(self.SHEET), second)
+
+        rows = list(ShopBillOut.objects.filter(shop=self.fig_tree))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].description, "New one")
+        self.assertEqual(rows[0].amount, Decimal("15.00"))
+        self.assertEqual(
+            ShopDailyCash.objects.get(shop=self.fig_tree).bill_out, Decimal("15.00")
+        )
+
+    def test_invalid_bill_out_amount_blocks_the_sheet_save(self):
+        self.client.force_login(self.fig_manager)
+        payload = self.stock(self.gilbeys, additional="10", closing="6")
+        payload.update(
+            {
+                "bill_out_description": ["Customer credit"],
+                "bill_out_amount": ["not-a-number"],
+            }
+        )
+        response = self.client.post(reverse(self.SHEET), payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ShopBillOut.objects.filter(shop=self.fig_tree).exists())
+        self.assertFalse(ShopDailyCash.objects.filter(shop=self.fig_tree).exists())
+
+    def test_owner_shop_detail_lists_the_days_bill_outs(self):
+        ShopBillOut.objects.create(
+            shop=self.fig_tree,
+            bill_date=timezone.localdate(),
+            description="Customer credit",
+            amount=Decimal("75.00"),
+            recorded_by=self.fig_manager,
+        )
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("shop_detail", args=[self.fig_tree.pk]))
+        self.assertContains(response, "Bill outs this day")
+        self.assertContains(response, "Customer credit")
 
 
 class ManagerSalaryAndShortTests(BaseDataTestCase):

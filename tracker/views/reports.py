@@ -41,6 +41,7 @@ from ..models import (
     DailySale,
     MasterProduct,
     Shop,
+    ShopBillOut,
     ShopDailyCash,
     ShopExpense,
     ShopProduct,
@@ -1118,6 +1119,11 @@ class ShopDetailView(OwnerRequiredMixin, DetailView):
         cash = total_sales - mpesa
         context["cash_form"] = ShopDailyCashForm(instance=cash_record)
         context["today_expenses"] = day_expenses
+        context["today_bill_outs"] = list(
+            ShopBillOut.objects.filter(shop=shop, bill_date=selected_date).order_by(
+                "created_at", "pk"
+            )
+        )
         selected_day_net_profit = (context["day_totals"]["profit"] - expense_today).quantize(Decimal("0.01"))
         context["daily_cards"] = {
             "sales": total_sales,
@@ -1149,16 +1155,26 @@ class ShopDetailView(OwnerRequiredMixin, DetailView):
         day = _parse_date(request.POST.get("date")) or timezone.localdate()
         form = ShopDailyCashForm(request.POST)
         if form.is_valid():
+            bill_out_amount = form.cleaned_data["bill_out"] or Decimal("0.00")
             ShopDailyCash.objects.update_or_create(
                 shop=self.object,
                 cash_date=day,
                 defaults={
                     "mpesa": form.cleaned_data["mpesa"] or Decimal("0.00"),
-                    "bill_out": form.cleaned_data["bill_out"] or Decimal("0.00"),
+                    "bill_out": bill_out_amount,
                     "bill_paid": form.cleaned_data["bill_paid"] or Decimal("0.00"),
                     "recorded_by": request.user,
                 },
             )
+            ShopBillOut.objects.filter(shop=self.object, bill_date=day).delete()
+            if bill_out_amount > 0:
+                ShopBillOut.objects.create(
+                    shop=self.object,
+                    bill_date=day,
+                    description="Bill out",
+                    amount=bill_out_amount,
+                    recorded_by=request.user,
+                )
             messages.success(
                 request, f"Cash sheet saved for {self.object.name} on {day}."
             )

@@ -36,6 +36,7 @@ from ..models import (
     OwnerNotification,
     ProductCategory,
     Shop,
+    ShopBillOut,
     ShopDailyCash,
     ShopDailyProfit,
     ShopExpense,
@@ -409,6 +410,54 @@ def _parse_money_input(raw, label):
     return candidate, None
 
 
+def _post_list(data, key):
+    """Read a repeated form input from a QueryDict or a plain test dict."""
+    if hasattr(data, "getlist"):
+        return data.getlist(key)
+    value = data.get(key)
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _parse_bill_out_input(data):
+    """Parse the manager sheet's bill-out list.
+
+    Returns ``(items, total, errors, has_rows)``. ``items`` is a list of
+    ``(description, amount)`` pairs. When the item inputs were not posted at
+    all, the older single ``bill_out`` figure is accepted as the total.
+    """
+    descriptions = _post_list(data, "bill_out_description")
+    amounts = _post_list(data, "bill_out_amount")
+    has_rows = bool(descriptions or amounts)
+    items = []
+    errors = []
+    total = None
+    if has_rows:
+        for index in range(max(len(descriptions), len(amounts))):
+            description = (
+                descriptions[index] if index < len(descriptions) else ""
+            ).strip()[:200]
+            raw_amount = amounts[index] if index < len(amounts) else ""
+            if not description and not str(raw_amount).strip():
+                continue
+            amount, error = _parse_money_input(raw_amount, f"Bill out {index + 1}")
+            if error:
+                errors.append(error)
+            else:
+                items.append((description or "Bill out", amount))
+        total = sum((amount for _, amount in items), Decimal("0.00"))
+    else:
+        raw_total = data.get("bill_out")
+        if raw_total is not None and str(raw_total).strip() != "":
+            total, error = _parse_money_input(raw_total, "Bill out")
+            if error:
+                errors.append(error)
+    return items, total, errors, has_rows
+
+
 def _managed_categories():
     """Return categories that have items or were created in the manager sheet.
 
@@ -659,7 +708,21 @@ def build_daily_sheet_context(shop, day=None):
 
     cash_record = ShopDailyCash.objects.filter(shop=shop, cash_date=day).first()
     mpesa = cash_record.mpesa if cash_record else Decimal("0.00")
-    bill_out = cash_record.bill_out if cash_record else Decimal("0.00")
+    bill_out_rows = [
+        {
+            "description": row.description,
+            "amount": _input_value(row.amount),
+        }
+        for row in ShopBillOut.objects.filter(shop=shop, bill_date=day).order_by("pk")
+    ]
+    bill_out_total_from_rows = sum(
+        (Decimal(row["amount"]) for row in bill_out_rows), Decimal("0.00")
+    )
+    bill_out = (
+        cash_record.bill_out
+        if cash_record
+        else bill_out_total_from_rows.quantize(Decimal("0.01"))
+    )
     bill_paid = cash_record.bill_paid if cash_record else Decimal("0.00")
     total_sales = _money(totals["revenue"])
 
@@ -731,7 +794,10 @@ def build_daily_sheet_context(shop, day=None):
         "recorded_count": DailySale.objects.filter(shop=shop, sale_date=day).count(),
         "cash_record": cash_record,
         "cash_mpesa": str(mpesa) if cash_record else "",
-        "cash_bill_out": str(bill_out) if cash_record else "",
+        "cash_bill_out": (
+            str(bill_out) if (cash_record or bill_out_rows) else ""
+        ),
+        "bill_out_rows": bill_out_rows,
         "cash_bill_paid": str(bill_paid) if cash_record else "",
         "cash_deposit_message": cash_record.deposit_message if cash_record else "",
         "cash_after_business_message": (

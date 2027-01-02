@@ -31,6 +31,7 @@ from ..mixins import (
 from ..models import (
     DailySale,
     SheetEditRequest,
+    ShopBillOut,
     ShopDailyCash,
     ShopExpense,
 )
@@ -42,6 +43,7 @@ from .helpers import (
     _input_value,
     _money,
     _notify_owners,
+    _parse_bill_out_input,
     _parse_date,
     _parse_money_input,
     _save_shop_daily_profit,
@@ -238,6 +240,17 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             if error:
                 expense_errors.append(error)
 
+        raw_bill_out = request.POST.get("bill_out")
+        (
+            bill_out_items,
+            bill_out_total,
+            bill_out_errors,
+            bill_out_list_posted,
+        ) = _parse_bill_out_input(request.POST)
+        bill_out_amount = (
+            bill_out_total if bill_out_total is not None else Decimal("0.00")
+        )
+
         # Managers need owner approval to edit previous days, or to overwrite another manager's sheet.
         if request.user.is_manager() and not request.user.is_owner():
             existing = DailySale.objects.filter(shop=self.shop, sale_date=day, total_stock__isnull=False).select_related("recorded_by")
@@ -247,7 +260,12 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                 existing.exists() and any((r is None) or (r.pk != request.user.pk) for r in recorders)
             )
             if needs_approval:
-                if not form.is_valid() or not cash_form.is_valid() or expense_errors:
+                if (
+                    not form.is_valid()
+                    or not cash_form.is_valid()
+                    or expense_errors
+                    or bill_out_errors
+                ):
                     context = build_daily_sheet_context(self.shop, day=day)
                 else:
                     payload = {
@@ -266,7 +284,12 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                         messages.warning(request, "This sheet was recorded by another manager. Your edit was sent to the owner for approval.")
                     return self._redirect_to_day(day)
 
-        if not form.is_valid() or not cash_form.is_valid() or expense_errors:
+        if (
+            not form.is_valid()
+            or not cash_form.is_valid()
+            or expense_errors
+            or bill_out_errors
+        ):
             # Re-render with what the user typed so nothing has to be retyped.
             context = build_daily_sheet_context(self.shop, day=day)
             for row in context["rows"]:
@@ -309,6 +332,7 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                 label = field.replace("_", " ").capitalize()
                 errors.extend(f"{label}: {error}" for error in field_errors)
             errors.extend(expense_errors)
+            errors.extend(bill_out_errors)
 
             if expense_items:
                 context["expense_rows"] = [
@@ -337,12 +361,30 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                                 if total_expenses
                                 else ""
                             )
-                            cash_now = context["cash_cash"] - total_expenses - (
-                                cash_form.cleaned_data.get("bill_out") or Decimal("0.00")
-                            ) + (cash_form.cleaned_data.get("bill_paid") or Decimal("0.00"))
-                            context["cash_balance"] = cash_now.quantize(Decimal("0.01"))
                     except (InvalidOperation, ValueError):
                         pass
+            if bill_out_list_posted:
+                context["bill_out_rows"] = [
+                    {
+                        "description": description,
+                        "amount": _input_value(amount),
+                    }
+                    for description, amount in bill_out_items
+                ]
+            if bill_out_total is not None or bill_out_list_posted:
+                context["cash_bill_out"] = str(bill_out_amount)
+            bill_paid_value = (
+                cash_form.cleaned_data.get("bill_paid")
+                if cash_form.is_valid()
+                else None
+            ) or Decimal("0.00")
+            cash_now = (
+                context["cash_cash"]
+                - context.get("cash_expense_total", Decimal("0.00"))
+                - bill_out_amount
+                + bill_paid_value
+            )
+            context["cash_balance"] = cash_now.quantize(Decimal("0.01"))
             context["form_errors"] = errors
             context["form_warnings"] = form.warnings
             return self.render_to_response(context, status=400)
@@ -356,11 +398,37 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
                 cash_date=day,
                 defaults={
                     "mpesa": cash_form.cleaned_data["mpesa"] or Decimal("0.00"),
-                    "bill_out": cash_form.cleaned_data["bill_out"] or Decimal("0.00"),
+                    "bill_out": bill_out_amount,
                     "bill_paid": cash_form.cleaned_data["bill_paid"] or Decimal("0.00"),
                     "recorded_by": request.user,
                 },
             )
+
+            if bill_out_list_posted:
+                ShopBillOut.objects.filter(shop=self.shop, bill_date=day).delete()
+                if bill_out_items:
+                    ShopBillOut.objects.bulk_create(
+                        [
+                            ShopBillOut(
+                                shop=self.shop,
+                                bill_date=day,
+                                description=description,
+                                amount=amount,
+                                recorded_by=request.user,
+                            )
+                            for description, amount in bill_out_items
+                        ]
+                    )
+            elif raw_bill_out is not None:
+                ShopBillOut.objects.filter(shop=self.shop, bill_date=day).delete()
+                if bill_out_amount > 0:
+                    ShopBillOut.objects.create(
+                        shop=self.shop,
+                        bill_date=day,
+                        description="Bill out",
+                        amount=bill_out_amount,
+                        recorded_by=request.user,
+                    )
 
             if expense_items:
                 ShopExpense.objects.filter(
@@ -426,7 +494,13 @@ class DailySalesSheetView(ManagerRequiredMixin, ManagerShopAccessMixin, Template
             f" Worked by {worker_name}." if worker.pk != request.user.pk else ""
         )
         if not sales:
-            if raw_expenses is not None or expense_items or cash_form.has_changed():
+            if (
+                raw_expenses is not None
+                or expense_items
+                or bill_out_list_posted
+                or raw_bill_out is not None
+                or cash_form.has_changed()
+            ):
                 _notify_owners(
                     self.shop,
                     request.user,
